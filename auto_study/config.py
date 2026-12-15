@@ -1,6 +1,7 @@
 """配置加载与校验。"""
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -8,7 +9,12 @@ from typing import Any
 import yaml
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+# 打包后：配置/状态/日志放在 exe 同级目录（可读可写，用户可见），而不是 _internal
+PROJECT_ROOT = (
+    Path(sys.executable).resolve().parent
+    if getattr(sys, "frozen", False)
+    else Path(__file__).resolve().parent.parent
+)
 
 
 @dataclass

@@ -17,6 +17,7 @@ from .dialogs import (
 from .humanize import Humanizer
 from .locator import active_video, click_text, iter_frames
 from .logger import logger
+from .status import update_status
 
 
 class VideoLearner:
@@ -31,6 +32,7 @@ class VideoLearner:
         返回 True 表示正常学完（或检测到全部完成）。
         """
         logger.info("开始学习课程: %s", course_name or "(未命名)")
+        update_status(state="learning", course=course_name or "当前课程", message="正在学习…", pct=0)
         # 等视频列表渲染完成后，定位第一个未完成（<100%）的片段开始学习
         self._wait_list_ready(page, timeout=15)
         if not self.first_unfinished(page):
@@ -153,6 +155,12 @@ class VideoLearner:
                 if int(pct) // 10 != int(last_progress) // 10:
                     logger.info("播放进度 %.1f%% (%.0f/%.0fs)", pct, cur, dur)
                     last_progress = pct
+                left_s = max(0, int(dur - cur))
+                update_status(
+                    pct=int(pct),
+                    segment=self._item_key(page).split(":", 1)[-1],
+                    remaining=f"{left_s // 60}分{left_s % 60}秒",
+                )
 
             # 3) 完成判定：必须真正播完（ended），或已到最后一秒且暂停
             #    不再用 98% 提前收工——抢在平台进度上报前切走，会导致只记到 94%~96%

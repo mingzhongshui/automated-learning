@@ -20,6 +20,7 @@ from .humanize import Humanizer
 from .locator import active_video, iter_frames
 from .logger import logger
 from .navigate import LoginTimeoutError, Navigator
+from .status import update_status
 from .video import VideoLearner
 
 
@@ -77,6 +78,8 @@ class CourseRunner:
         if not tab_titles:
             tab_titles = [""]  # 无分类标签结构（旧页面/单列表）：按默认列表处理
         logger.info("课程分类: %s", " / ".join(tab_titles) or "(无，按单列表处理)")
+        cats = [{"name": t, "status": "pending"} for t in tab_titles if t]
+        update_status(categories=cats, message="正在遍历课程分类")
 
         visited: set[tuple[str, str]] = set()
         for tab_title in tab_titles:
@@ -87,6 +90,13 @@ class CourseRunner:
                 logger.warning("切换分类「%s」失败，跳过", tab_title)
                 continue
             logger.info("=== 分类[%s] ===", tab_title or "默认")
+            update_status(category=tab_title or "默认", message=f"正在学习分类：{tab_title or '默认'}", pct=0)
+            for c in cats:
+                if c["name"] == tab_title:
+                    c["status"] = "learning"
+                elif c["status"] == "learning":
+                    c["status"] = "done"
+            update_status(categories=list(cats))
 
             while True:
                 # 登录态失效弹窗（"您已退出登录，请重新登录"）：关闭 → 重新登录 → 回当前分类
@@ -133,6 +143,10 @@ class CourseRunner:
 
                 if next_course is None:
                     logger.info("分类「%s」课程已全部处理完毕", tab_title or "默认")
+                    for c in cats:
+                        if c["name"] == tab_title:
+                            c["status"] = "done"
+                    update_status(categories=list(cats))
                     break
 
                 card, vkey, name = next_course

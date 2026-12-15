@@ -1,0 +1,141 @@
+"""桌面窗口壳：pywebview 显示状态/日志，学习任务跑在独立子进程。"""
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from pathlib import Path
+from typing import Any
+
+import webview
+
+from auto_study.config import Config, PROJECT_ROOT
+from auto_study.status import DEFAULT_STATUS, StatusStore
+
+STATUS_FILE = PROJECT_ROOT / "state" / "status.json"
+LOG_FILE = PROJECT_ROOT / "logs" / "study.log"
+HTML_FILE = PROJECT_ROOT / "gui" / "index.html"
+LOCK_HOST = "127.0.0.1"
+LOCK_PORT = 47621
+
+_lock_socket: socket.socket | None = None
+_worker: subprocess.Popen | None = None
+_worker_lock = threading.Lock()
+
+
+def acquire_lock() -> bool:
+    """单实例锁：同一台机器只允许一个桌面窗口/学习进程。"""
+    global _lock_socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind((LOCK_HOST, LOCK_PORT))
+        s.listen(1)
+        _lock_socket = s
+        return True
+    except OSError:
+        s.close()
+        return False
+
+
+def worker_cmd() -> list[str]:
+    """开发态跑 main.py；打包态用同一个 exe 的 --worker 参数。"""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--worker"]
+    return [sys.executable, str(PROJECT_ROOT / "main.py")]
+
+
+def start_worker() -> None:
+    global _worker
+    if os.environ.get("DAKA_NO_WORKER") == "1":
+        return  # 冒烟测试用：只验窗口，不启动学习进程
+    with _worker_lock:
+        if _worker is not None and _worker.poll() is None:
+            return
+        STATUS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        StatusStore(STATUS_FILE).update(**{**DEFAULT_STATUS, "state": "checking", "message": "正在检查登录态…"})
+        env = os.environ.copy()
+        env["DAKA_STATUS_FILE"] = str(STATUS_FILE)
+        _worker = subprocess.Popen(worker_cmd(), cwd=str(PROJECT_ROOT), env=env)
+
+
+def stop_worker() -> None:
+    global _worker
+    with _worker_lock:
+        if _worker is not None and _worker.poll() is None:
+            _worker.terminate()
+        _worker = None
+    StatusStore(STATUS_FILE).update(state="done", message="已停止学习")
+
+
+class Api:
+    def get_status(self) -> dict[str, Any]:
+        try:
+            data = StatusStore(STATUS_FILE).read()
+        except Exception:
+            data = dict(DEFAULT_STATUS)
+        try:
+            data["updated_at"] = int(data.get("updated_at") or 0)
+        except Exception:
+            pass
+        return data
+
+    def get_logs(self, offset: int) -> dict[str, Any]:
+        try:
+            offset = max(0, int(offset))
+        except Exception:
+            offset = 0
+        try:
+            if not LOG_FILE.exists():
+                return {"text": "", "offset": 0}
+            size = LOG_FILE.stat().st_size
+            if offset > size:
+                offset = 0
+            with LOG_FILE.open("rb") as f:
+                f.seek(offset)
+                raw = f.read()
+                new_offset = f.tell()
+            return {"text": raw.decode("utf-8", errors="replace"), "offset": new_offset}
+        except Exception:
+            return {"text": "", "offset": offset}
+
+    def stop(self) -> None:
+        stop_worker()
+
+    def open_login(self) -> None:
+        try:
+            cfg = Config.load("config.yaml")
+            webbrowser.open(cfg.login_url or cfg.entry_url)
+        except Exception:
+            pass
+
+
+def on_closing() -> None:
+    stop_worker()
+
+
+def run() -> None:
+    if not acquire_lock():
+        webview.create_window(
+            "daka · 已在运行",
+            html="<div style='font-family:Microsoft YaHei;padding:32px'>"
+                 "<h3>daka 已在运行</h3><p>同一时间只允许一个窗口，请切换到已打开的窗口。</p></div>",
+            width=420, height=200,
+        )
+        webview.start()
+        return
+
+    api = Api()
+    window = webview.create_window(
+        "daka · 继续教育学习助手",
+        url=str(HTML_FILE),
+        js_api=api,
+        width=960, height=680,
+        min_size=(820, 560),
+        resizable=True,
+    )
+    window.events.closing += on_closing
+    webview.start(func=start_worker)

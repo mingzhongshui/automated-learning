@@ -21,6 +21,7 @@ from .config import Config
 from .humanize import Humanizer
 from .locator import iter_frames
 from .logger import logger
+from .status import update_status
 
 
 class LoginTimeoutError(RuntimeError):
@@ -319,9 +320,11 @@ class Navigator:
         login_url = self.cfg.login_url or self.cfg.entry_url
         logger.info("打开 SSO 登录页：请在浏览器中完成登录（账号密码 / 短信验证码）")
         logger.info("检测到登录成功会自动保存并继续，无需回到终端按回车（最长等待 %d 秒）", timeout)
+        update_status(state="waiting_login", message="请在浏览器中完成登录", login_deadline=time.time() + timeout)
         page.goto(login_url, wait_until="domcontentloaded")
         if not self._wait_login_success(page, timeout=timeout):
             logger.warning("等待登录未完成（超时或被取消）")
+            update_status(state="error", message="等待登录超时，请重新启动")
             return False
 
         # 自动保存登录态（storage_state：cookies + localStorage）
@@ -330,6 +333,7 @@ class Navigator:
             path.parent.mkdir(parents=True, exist_ok=True)
             page.context.storage_state(path=str(path))
             logger.info("登录成功，已自动保存登录态: %s", path)
+            update_status(state="checking", message="登录成功，正在进入学习平台…", login_deadline=0)
         except Exception as e:
             logger.warning("保存登录态失败: %s", e)
 

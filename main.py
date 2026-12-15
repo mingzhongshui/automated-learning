@@ -25,6 +25,7 @@ from auto_study.humanize import Humanizer
 from auto_study.locator import iter_frames, active_video, video_state
 from auto_study.logger import logger
 from auto_study.navigate import Navigator
+from auto_study.status import update_status
 from auto_study.video import VideoLearner
 
 
@@ -41,6 +42,7 @@ def cmd_login(cfg: Config) -> None:
 
 def cmd_run(cfg: Config) -> None:
     logger.info("=== 学习模式 ===")
+    update_status(state="checking", message="正在检查登录态…", course="", segment="", pct=0)
     with BrowserSession(cfg) as s:
         if not cfg.state_path.exists():
             logger.info("未找到登录态：会先打开 SSO 登录页，登录成功后自动开始学习")
@@ -52,11 +54,14 @@ def cmd_run(cfg: Config) -> None:
         runner = CourseRunner(cfg, checkin, learner, humanizer, navigator)
         try:
             runner.run(s.page)
+            update_status(state="done", message="全部任务已完成", course="", segment="", pct=100)
         except KeyboardInterrupt:
             logger.info("用户中断，正在保存现场")
+            update_status(state="done", message="已停止学习")
             s.save_state()
         except Exception as e:
             logger.exception("运行出现异常: %s", e)
+            update_status(state="error", message=f"运行异常：{str(e).splitlines()[0][:120]}")
             s.save_state()
 
 
@@ -119,6 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
              "login=只登录（自动检测保存）；probe=抓取页面结构",
     )
     parser.add_argument("-c", "--config", default="config.yaml", help="配置文件路径")
+    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)  # 桌面端后台进程
     parser.add_argument("-V", "--version", action="version", version=f"daka {__version__}")
     return parser
 
@@ -126,7 +132,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     args = build_parser().parse_args()
     cfg = Config.load(args.config)
-    {"login": cmd_login, "run": cmd_run, "probe": cmd_probe}[args.command](cfg)
+    cmd = "run" if args.worker else args.command
+    {"login": cmd_login, "run": cmd_run, "probe": cmd_probe}[cmd](cfg)
 
 
 if __name__ == "__main__":

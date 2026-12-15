@@ -84,9 +84,20 @@ main.py run
 
 ---
 
-## 快速开始
+## 桌面端（exe）
 
-### 环境要求
+不想看命令行的话，可以打包成带窗口的桌面应用：窗口显示当前课程、进度、各分类状态与实时日志；登录态失效时提示“等待登录”，并自动打开浏览器登录页。学习任务在后台子进程运行，窗口只负责显示状态。
+
+```bash
+python -m pip install pywebview pyinstaller
+python build_exe.py
+```
+
+产物：`dist/daka/daka.exe`。首次运行如果没找到登录态，窗口会进入“等待登录”状态，直接在弹出的浏览器中登录即可，之后自动继续；登录态只存在本机 `dist/daka/state/auth_state.json`。
+
+> **分发提醒**：`build_exe.py` 会把本机的登录态复制进 `dist/daka/state/`，自己用没问题；**发给别人之前必须删除该文件**，否则别人可以直接用你的账号。对方首次运行会自己登录一次。
+
+### 环境要求（命令行模式）
 
 - Windows 10 / 11
 - Python 3.9+
@@ -225,24 +236,32 @@ active_hours:
 
 ```
 config.yaml            # 配置
-main.py                # 命令行入口：login / run / probe
+main.py                # 命令行入口：login / run / probe（--worker 供 exe 后台调用）
+desktop.py             # 桌面端入口（打包目标）
+build_exe.py           # PyInstaller 打包脚本
 record.py              # 调试辅助：录制真实操作以校准选择器
 requirements.txt
 
 auto_study/
   browser.py           # 浏览器启动、登录态持久化
-  navigate.py          # SSO 令牌链路导航
-  course.py            # 课程列表遍历、跳过已完成
-  video.py             # 播放监控、完成判定、跟随连播
+  navigate.py          # SSO 令牌链路导航、登录态自愈
+  course.py            # 分类标签遍历、课程列表遍历、跳过已完成
+  video.py             # 播放监控、完成判定、跟随连播、弹窗刷新恢复
   checkin.py           # 随堂打卡处理
-  dialogs.py           # 多课程保护等干扰弹窗
+  dialogs.py           # 多课程/登录失效弹窗处理
   locator.py           # 跨 iframe 元素定位、视频状态读取
   humanize.py          # 随机延迟、鼠标轨迹、随机滚动、时段限制
   stealth.py           # 反检测注入脚本
+  status.py            # GUI 状态文件（state/status.json）
   config.py            # 配置加载与校验
   logger.py            # 日志
 
+gui/
+  app.py               # pywebview 窗口壳、状态/日志 API、单实例锁
+  index.html           # 窗口界面（学习中 / 等待登录）
+
 state/auth_state.json  # 登录态（自动生成，含凭证，勿外传）
+state/status.json      # 桌面窗口读取的状态（自动生成）
 logs/                  # 运行日志与探测结果
 docs/images/           # README 截图
 tests/                 # 回归测试与模拟页面

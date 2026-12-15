@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>daka · 继续教育学习助手</title>
+<style>
+  :root { --ok:#16a34a; --warn:#d97706; --err:#dc2626; --info:#2563eb; --line:#e5e7eb; --muted:#6b7280; --bg:#f8fafc; --card:#fff; }
+  * { box-sizing: border-box; }
+  body { font-family: "Microsoft YaHei", "Segoe UI", sans-serif; margin:0; padding:14px; background:var(--bg); color:#111827; font-size:13px; }
+  .top { display:flex; align-items:center; gap:10px; padding:10px 14px; background:var(--card); border:1px solid var(--line); border-radius:10px; }
+  .logo { width:12px;height:12px;border-radius:3px;background:var(--info); }
+  .title { font-size:14px;font-weight:600; }
+  .spacer { flex:1; }
+  .badge { display:inline-flex;align-items:center;gap:6px;font-size:12px; }
+  .dot { width:8px;height:8px;border-radius:50%;background:var(--muted); }
+  .state-learning .dot { background:var(--ok); } .state-learning { color:var(--ok); }
+  .state-waiting_login .dot, .state-checking .dot { background:var(--warn); } .state-waiting_login, .state-checking { color:var(--warn); }
+  .state-error .dot { background:var(--err); } .state-error { color:var(--err); }
+  .state-done .dot { background:var(--info); } .state-done { color:var(--info); }
+  .clock { font-size:12px;color:var(--muted); }
+  .main { margin-top:12px; display:flex; flex-direction:column; gap:12px; }
+  .card { background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px; }
+  .course-name { font-size:13px;font-weight:600;margin-bottom:8px; }
+  .bar { height:8px;border-radius:4px;background:#e8edf3;overflow:hidden; }
+  .bar > i { display:block;height:100%;background:var(--ok);width:0; }
+  .meta { display:flex;justify-content:space-between;margin-top:6px;font-size:12px;color:var(--muted); }
+  .cats { display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;font-size:12px; }
+  .cat { padding:3px 8px;border-radius:6px;background:#f1f5f9;color:var(--muted); }
+  .cat.done { background:#dcfce7;color:var(--ok); } .cat.learning { background:#dbeafe;color:var(--info); }
+  .log-title { font-size:12px;color:var(--muted);margin-bottom:6px; }
+  .logs { font-family:Consolas,Menlo,monospace;font-size:12px;line-height:1.9;color:#4b5563;white-space:pre-wrap; }
+  .footer { display:flex;align-items:center;gap:10px; }
+  .footer .hint { flex:1;font-size:12px;color:var(--muted); }
+  button { font-family:inherit;font-size:13px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:#fff;color:#374151;cursor:pointer; }
+  button.primary { background:var(--info);border-color:var(--info);color:#fff; }
+  button.danger { background:#fef2f2;border-color:#fecaca;color:var(--err);font-weight:600; }
+  .loginbox { padding:16px; }
+  .loginbox h2 { font-size:15px;margin:0 0 8px 0; }
+  .loginbox p { margin:0 0 12px 0;color:var(--muted);line-height:1.6; }
+  .tip { background:#eff6ff;color:var(--info);border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.6; }
+  .hide { display:none; }
+</style>
+</head>
+<body>
+<div class="top">
+  <span class="logo"></span><span class="title">daka · 继续教育学习助手</span>
+  <span class="spacer"></span>
+  <span id="badge" class="badge state-checking"><span class="dot"></span><span id="stateText">正在检查登录态</span></span>
+  <span id="clock" class="clock"></span>
+</div>
+
+<div class="main">
+  <div id="studyCard" class="card hide">
+    <div id="courseName" class="course-name">正在学习</div>
+    <div class="bar"><i id="barFill"></i></div>
+    <div class="meta"><span id="segText">第 1 段 / 共 6 段</span><span id="remaining">剩余 —</span></div>
+    <div id="cats" class="cats"></div>
+  </div>
+
+  <div id="loginCard" class="card loginbox hide">
+    <h2>需要重新登录</h2>
+    <p>登录态已失效，已为你打开智慧教育登录页。<br>请在浏览器中完成登录（账号密码或短信验证码）。</p>
+    <div class="tip">检测到登录成功后，会自动保存登录态并继续学习，无需回到这个窗口操作。</div>
+    <div style="display:flex;gap:10px;margin-top:12px;align-items:center;">
+      <button id="btnRelogin" class="primary">重新打开登录页</button>
+      <button id="btnCancel">取消 / 退出</button>
+      <span class="spacer"></span>
+      <span id="countdown" class="clock"></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="log-title">实时日志</div>
+    <div id="logs" class="logs"></div>
+  </div>
+
+  <div class="footer">
+    <span class="hint">登录态：仅保存在本机 · 不上传</span>
+    <button id="btnStop" class="danger">停止学习</button>
+  </div>
+</div>
+
+<script>
+  const LOG_STATE = { checking:'正在检查登录态', learning:'学习中', waiting_login:'等待登录', done:'已完成', error:'出错了' };
+  let logOffset = 0;
+  const $ = id => document.getElementById(id);
+
+  async function tick() {
+    try {
+      const s = await pywebview.api.get_status();
+      $('badge').className = 'badge state-' + s.state;
+      $('stateText').textContent = LOG_STATE[s.state] || s.state;
+      $('clock').textContent = new Date().toLocaleTimeString('zh-CN', {hour12:false});
+      $('studyCard').classList.toggle('hide', s.state === 'waiting_login');
+      $('loginCard').classList.toggle('hide', s.state !== 'waiting_login');
+      if (s.state !== 'waiting_login') {
+        $('courseName').textContent = '正在学习：' + (s.course || '当前课程');
+        $('barFill').style.width = (s.pct || 0) + '%';
+        $('segText').textContent = (s.segment || '准备中') + ' · ' + Math.round(s.pct || 0) + '%';
+        $('remaining').textContent = s.remaining ? ('剩余约 ' + s.remaining) : '剩余 —';
+        $('cats').innerHTML = (s.categories || []).map(c =>
+          '<span class="cat ' + (c.status || '') + '">' + c.name + '</span>').join('');
+      } else if (s.login_deadline) {
+        const left = Math.max(0, Math.ceil(s.login_deadline - Date.now()/1000));
+        $('countdown').textContent = '剩余等待 ' + String(Math.floor(left/60)).padStart(2,'0') + ':' + String(left%60).padStart(2,'0');
+      }
+      const log = await pywebview.api.get_logs(logOffset);
+      if (log.text) { $('logs').textContent += log.text; logOffset = log.offset; }
+      const box = $('logs'); box.scrollTop = box.scrollHeight;
+    } catch (e) { $('logs').textContent = '状态读取失败：' + e; }
+  }
+  $('btnStop').onclick = () => pywebview.api.stop();
+  $('btnRelogin').onclick = () => pywebview.api.open_login();
+  $('btnCancel').onclick = () => pywebview.api.stop();
+  setInterval(tick, 1000);
+  tick();
+</script>
+</body>
+</html>
