@@ -348,16 +348,27 @@
   const apiGet = () => (hasPw() ? window.pywebview.api : _mock);
   const isPreview = () => !hasPw();
 
+  // 安全调用：方法不存在/抛错时降级到默认值，绝不让界面初始化中断（向前兼容旧版 exe）
+  async function safeApi(name, fallback, ...args) {
+    try {
+      const api = apiGet();
+      if (!api || typeof api[name] !== 'function') return fallback;
+      return await api[name](...args);
+    } catch (e) { return fallback; }
+  }
+
   function boot() {
     apiReady = true;
-    Promise.all([apiGet().get_log_mode(), apiGet().get_show_log_switch()])
-      .then(([m, show]) => {
-        logMode = m; showLogSwitch = !!show;
-        // 分享版：隐藏切换按钮，锁定用户模式
-        $('btnUser').style.display = showLogSwitch ? '' : 'none';
-        $('btnDev').style.display = showLogSwitch ? '' : 'none';
-        updateModeButtons(); resetLogs();
-      });
+    Promise.all([
+      safeApi('get_log_mode', 'user'),
+      safeApi('get_show_log_switch', true),
+    ]).then(([m, show]) => {
+      logMode = m; showLogSwitch = !!show;
+      // 分享版：隐藏切换按钮，锁定用户模式
+      $('btnUser').style.display = showLogSwitch ? '' : 'none';
+      $('btnDev').style.display = showLogSwitch ? '' : 'none';
+      updateModeButtons(); resetLogs();
+    });
     tick();
   }
   function updateModeButtons() {
@@ -373,7 +384,7 @@
   async function tick() {
     if (!apiReady || !apiGet()) return;
     try {
-      const s = await apiGet().get_status();
+      const s = await safeApi('get_status', {state:'idle', message:'连接中…', session_courses:[], categories:[], pct:0});
       $('badge').className = 'badge state-' + s.state;
       $('stateText').textContent = LOG_STATE[s.state] || s.state;
       $('clock').textContent = new Date().toLocaleTimeString('zh-CN', {hour12:false});
@@ -414,7 +425,7 @@
         $('countdown').textContent = '剩余等待 ' + String(Math.floor(left/60)).padStart(2,'0') + ':' + String(left%60).padStart(2,'0');
       }
 
-      const log = await apiGet().get_logs(logOffset);
+      const log = await safeApi('get_logs', {text:'', offset:logOffset}, logOffset);
       if (log.text) {
         logOffset = log.offset;
         // 最新一行在最上：把新到的多行倒序插到顶部
@@ -431,21 +442,21 @@
 
   async function setMode(m) {
     if (!showLogSwitch) return;  // 分享版：不允许切换
-    logMode = await apiGet().set_log_mode(m);
+    logMode = await safeApi('set_log_mode', logMode, m);
     updateModeButtons(); resetLogs(); tick();
   }
   $('btnUser').onclick = () => setMode('user');
   $('btnDev').onclick = () => setMode('all');
   async function startLearning() {
     try {
-      const r = await apiGet().start();
+      const r = await safeApi('start', {ok:false, message:'启动失败：接口不可用'});
       if (r && r.message) $('stateText').textContent = r.message;
       setTimeout(tick, 300);  // 立即刷新按钮状态，不等下一秒轮询
     } catch (e) { $('stateText').textContent = '启动失败：' + e; }
   }
-  $('btnStop').onclick = () => apiGet().stop();
-  $('btnRelogin').onclick = () => apiGet().open_login();
-  $('btnCancel').onclick = () => apiGet().stop();
+  $('btnStop').onclick = () => safeApi('stop', {});
+  $('btnRelogin').onclick = () => safeApi('open_login', {});
+  $('btnCancel').onclick = () => safeApi('stop', {});
   $('btnStart').onclick = startLearning;
   $('btnResume').onclick = startLearning;
   $('btnSettings2').onclick = openSettings;
@@ -454,7 +465,7 @@
   async function openSettings() {
     let s;
     try {
-      s = await apiGet().get_settings();
+      s = await safeApi('get_settings', null);
     } catch (e) {
       $('settingsBody').innerHTML = '<div style="color:var(--err)">读取设置失败：' + esc(String(e)) + '</div>';
       $('settingsMask').classList.remove('hide');
@@ -529,9 +540,9 @@
       login_url: $('setLoginUrl').value,
       home_url: $('setHomeUrl').value,
     };
-    const r = await apiGet().save_settings(payload);
+    const r = await safeApi('save_settings', {ok:false, message:'保存失败：接口不可用'}, payload);
     $('settingsMsg').textContent = r.message || '';
-    if (r.ok) { logMode = await apiGet().get_log_mode(); updateModeButtons(); }
+    if (r.ok) { logMode = await safeApi('get_log_mode', logMode); updateModeButtons(); }
   };
   setInterval(tick, 1000);
 </script>
