@@ -27,6 +27,54 @@ class LoginTimeoutError(RuntimeError):
     """等待手动登录超时 / 登录窗口被关闭（上层不应重试）。"""
 
 
+# 首页 banner 是 slick 轮播 + Vue 点击（无 <a href>），点击时 window.open(目标地址, '_blank')。
+# ① 探针：临时把 window.open 换成"只记录不打开"，按图片去重逐张点一下 → 拿到每张的目标地址，
+#    锁定跳 ttcdw 的那张并记住元素引用（不产生任何真标签/跳转）。
+# ② 再恢复 window.open，只点这张（按元素引用点击，轮播怎么换位都不影响）。
+_BANNER_CAPTURE_JS = r"""() => {
+    const imgs = Array.from(document.querySelectorAll("img[class*='img-banner']"));
+    const orig = window.open;
+    const before = location.href;
+    const seen = {};
+    let found = null;
+    try {
+        for (let i = 0; i < imgs.length; i++) {
+            const el = imgs[i];
+            const src = el.getAttribute('src') || '';
+            if (seen[src]) continue;
+            seen[src] = true;
+            let cap = null;
+            window.open = function (url) {
+                cap = url;
+                return { closed: false, focus: function () {}, close: function () {} };
+            };
+            try { el.click(); } catch (e) {}
+            window.open = orig;
+            if (cap && /ttcdw\.(cn|com\.cn)/.test(String(cap))) {
+                found = { idx: i, src: src, url: String(cap) };
+                window.__dakaTargetBanner = el;
+                break;
+            }
+            if (location.href !== before) break;   // 出现同页跳转 → 中止探针
+        }
+    } finally {
+        window.open = orig;
+    }
+    return found;
+}"""
+
+_BANNER_CLICK_JS = r"""(src) => {
+    let el = window.__dakaTargetBanner;
+    if (!el || !el.isConnected) {
+        el = Array.from(document.querySelectorAll("img[class*='img-banner']"))
+            .find(e => (e.getAttribute('src') || '').indexOf(src) >= 0);
+    }
+    if (!el) return false;
+    el.click();
+    return true;
+}"""
+
+
 class Navigator:
     def __init__(self, cfg: Config, humanizer: Humanizer | None = None):
         self.cfg = cfg
@@ -42,7 +90,7 @@ class Navigator:
         # 清理上次残留的 ttcdw 标签，保证每次导航从干净状态开始
         for pg in list(page.context.pages):
             try:
-                if not pg.is_closed() and pg != page and "ttcdw.cn" in pg.url:
+                if not pg.is_closed() and pg != page and "ttcdw" in pg.url:
                     pg.close()
             except Exception:
                 pass
@@ -85,7 +133,7 @@ class Navigator:
 
         # 4) 等待到达 ttcdw（经过 casLogin 令牌页），可能在新标签
         logger.info("等待跳转到 ttcdw 平台...")
-        work = self._wait_and_get_page(work, "ttcdw.cn", timeout=30)
+        work = self._wait_and_get_page(work, "ttcdw", timeout=30)
         if work is None:
             raise RuntimeError("未能跳转到 ttcdw")
         time.sleep(2)
@@ -122,7 +170,7 @@ class Navigator:
             logger.warning("等待课程列表超时，尝试直接打开 entry_url（令牌已注入）")
             work = None
             for pg in page.context.pages:
-                if not pg.is_closed() and "ttcdw.cn" in pg.url:
+                if not pg.is_closed() and "ttcdw" in pg.url:
                     work = pg
                     break
             if work is None:
@@ -394,38 +442,81 @@ class Navigator:
         if imgs.count() == 0:
             imgs = page.locator(".slick-slide img, img[src*='/homeadminApi/image/']")
         total = imgs.count()
-        logger.info("首页 banner 数量: %d，逐个尝试找到学习入口", total)
+        logger.info("首页 banner 数量: %d，识别学习入口 banner", total)
+
+        # 1) 探针：临时把 window.open 换成"只记录不打开"，逐张点一下拿到各自目标地址，
+        #    锁定跳到 ttcdw 的那张（轮播正在动也不怕：点的是元素引用，不是位置）
+        target = None
+        try:
+            target = page.evaluate(_BANNER_CAPTURE_JS)
+        except Exception as e:
+            logger.warning("banner 地址探针异常: %s", str(e).splitlines()[0][:120])
+
+        if target:
+            logger.info(
+                "锁定学习入口 banner: %s → %s",
+                (target.get("src") or "").split("/")[-1],
+                (target.get("url") or "")[:70],
+            )
+            # 2) 真正点击那一张（元素引用，不受轮播换位影响）
+            clicked = False
+            try:
+                clicked = page.evaluate(_BANNER_CLICK_JS, target.get("src") or "")
+            except Exception:
+                clicked = False
+            if clicked:
+                if self._wait_ttcdw_tab(page, timeout=8):
+                    logger.info("banner 点击成功跳转到 ttcdw")
+                    self._cleanup_stray_tabs(page)
+                    return True
+                logger.warning("点击锁定 banner 后未出现 ttcdw 标签，尝试用捕获地址直接打开")
+                url = target.get("url") or ""
+                if url:
+                    try:
+                        np = page.context.new_page()
+                        np.goto(url, wait_until="domcontentloaded", timeout=20000)
+                        if self._wait_ttcdw_tab(page, timeout=3):
+                            logger.info("已用捕获地址打开登录入口: %s", url[:70])
+                            self._cleanup_stray_tabs(page)
+                            return True
+                    except Exception as e:
+                        logger.warning("用捕获地址打开失败: %s", str(e).splitlines()[0][:120])
+
+        # 3) 兜底（探针不适用，如 banner 用同页跳转）：探针点击后可能已到 ttcdw
+        if self._wait_ttcdw_tab(page, timeout=3):
+            logger.info("banner 点击后已在 ttcdw 页面")
+            self._cleanup_stray_tabs(page)
+            return True
+
+        # 4) 最后兜底：逐个点（保持旧行为）
         for i in range(total):
             try:
                 img = imgs.nth(i)
                 if not img.is_visible():
                     continue
-                # 用 JS 点击（绕过轮播遮挡）
                 img.evaluate("e => e.click()")
-                time.sleep(1.2)
-                # 轮询等待新标签跳到 ttcdw（网络慢时 1.5 秒不够，会误判没跳而继续点下一张）
-                # 注意用 page.wait_for_timeout 而不是 time.sleep：sync API 要靠 API 调用派发浏览器事件
-                hit = None
-                deadline = time.time() + 4.5
-                while hit is None:
-                    for pg in page.context.pages:
-                        try:
-                            if not pg.is_closed() and "ttcdw.cn" in pg.url:
-                                hit = pg
-                                break
-                        except Exception:
-                            continue
-                    if hit is None:
-                        if time.time() > deadline:
-                            break
-                        page.wait_for_timeout(300)
-                if hit is not None:
+                if self._wait_ttcdw_tab(page, timeout=5):
                     logger.info("banner[%d] 成功跳转到 ttcdw", i)
-                    # 关闭点错开出的无关标签（保留 home 和 ttcdw）
                     self._cleanup_stray_tabs(page)
                     return True
             except Exception:
                 continue
+        return False
+
+    def _wait_ttcdw_tab(self, page: Page, timeout: int = 8) -> bool:
+        """等待任意标签跳到 ttcdw（同时兼容 ttcdw.cn 与 ttcdw.com.cn）。"""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            for pg in page.context.pages:
+                try:
+                    if not pg.is_closed() and "ttcdw" in (pg.url or ""):
+                        return True
+                except Exception:
+                    continue
+            try:
+                page.wait_for_timeout(300)  # 派发事件
+            except Exception:
+                time.sleep(0.3)
         return False
 
     def _dedupe_tabs(self, keep: Page) -> None:
@@ -441,7 +532,7 @@ class Navigator:
                     continue
                 url = pg.url
                 # 关闭重复的学习相关标签（保留首页可留着无妨，但 ttcdw 重复的要关）
-                if "ttcdw.cn" in url:
+                if "ttcdw" in url:
                     pg.close()
                     closed += 1
             except Exception:
@@ -456,7 +547,7 @@ class Navigator:
                 if pg.is_closed():
                     continue
                 url = pg.url
-                if "jx.smartedu.cn" in url or "ttcdw.cn" in url:
+                if "jx.smartedu.cn" in url or "ttcdw" in url:
                     continue
                 if "about:blank" in url:
                     continue
