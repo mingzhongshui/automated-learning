@@ -23,3 +23,6 @@ build/
 # 测试临时文件
 tests/_tmp_state.json
 tests/_test.log
+
+# 分享包（体积大、每次重新生成）
+dist/daka-分享版-*.zip

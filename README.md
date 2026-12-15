@@ -95,7 +95,19 @@ python build_exe.py
 
 产物：`dist/daka/daka.exe`。首次运行如果没找到登录态，窗口会进入“等待登录”状态，直接在弹出的浏览器中登录即可，之后自动继续；登录态只存在本机 `dist/daka/state/auth_state.json`。
 
-> **分发提醒**：`build_exe.py` 会把本机的登录态复制进 `dist/daka/state/`，自己用没问题；**发给别人之前必须删除该文件**，否则别人可以直接用你的账号。对方首次运行会自己登录一次。
+### 分享给别人
+
+不要直接压缩 `dist/daka`（里面有你的运行日志和登录态）。用一键脚本生成干净分享包：
+
+```bash
+python pack_share.py
+```
+
+生成 `dist/daka-分享版-YYYYMMDD.zip`（约 54MB），**自动排除登录态、状态文件、运行日志**，只保留 exe、依赖、界面和配置。
+
+对方：解压 → 双击 `daka.exe` → 首次在弹出的浏览器中登录自己的账号 → 之后免登录。全程不需要 Python。
+
+> 自己用：`build_exe.py` 会把本机登录态复制进 `dist/daka/state/`，省去登录；**分享前务必用 `pack_share.py`**，不要手动压缩整个目录。
 
 ### 环境要求（命令行模式）
 
