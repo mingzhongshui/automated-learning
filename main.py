@@ -21,6 +21,7 @@ from auto_study.browser import BrowserSession
 from auto_study.checkin import CheckinHandler
 from auto_study.config import Config, PROJECT_ROOT
 from auto_study.course import CourseRunner
+from auto_study.dialogs import DailyLimitError
 from auto_study.humanize import Humanizer
 from auto_study.locator import iter_frames, active_video, video_state
 from auto_study.logger import logger
@@ -61,6 +62,13 @@ def cmd_run(cfg: Config) -> None:
         except KeyboardInterrupt:
             logger.info("用户中断，正在保存现场")
             update_status(state="done", message="已停止学习")
+            s.save_state()
+        except DailyLimitError:
+            # 今日学习时长已达平台上限：继续学无效，立即停止并关闭浏览器（with 退出自动 close）
+            msg = "今日学习已满 6 小时，平台已停止计时，继续学习无效。已为你关闭浏览器，明天再来吧！"
+            logger.info("检测到每日学习时长上限弹窗，停止学习并关闭浏览器")
+            ui_log(msg)
+            update_status(state="done", message=msg, course="", segment="", pct=100)
             s.save_state()
         except Exception as e:
             logger.exception("运行出现异常: %s", e)

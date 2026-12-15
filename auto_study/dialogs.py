@@ -24,6 +24,31 @@ MULTI_COURSE_HINTS = ("您打开了多门课程", "该课程已暂停学习", "�
 RESUME_TEXTS = ("刷新页面，继续学习", "刷新页面", "继续学习")
 CLOSE_TEXTS = ("关闭页面",)
 
+# 每日学习时长上限弹窗（来自实测截图）：
+#   "该项目课程学习时长每日最多6小时，您今日已累计学习6小时，休息一下明天继续！"
+#   出现后当天后续学习全部无效，必须立即停止、关浏览器，明天再来。
+DAILY_LIMIT_HINTS = (
+    "每日最多", "每日累计", "已累计学习", "学习时长每日", "学习时长每天",
+    "休息一下明天继续", "休息一下，明天继续", "休息一下明天",
+)
+
+
+class DailyLimitError(RuntimeError):
+    """今日学习时长已达平台上限，继续学习无效。上层应停止并关闭浏览器。"""
+
+
+def has_daily_limit_dialog(page: Page) -> bool:
+    """是否出现"每日学习时长已达上限"弹窗（多个可见文本命中才算，避免误判）。
+
+    该弹窗文本被拆成多个 <h4>，如"该项目课程学习时长每日最多6小"、"时，您今日已累计学习6小时…"。
+    hint 都是平台特有的强特征词（普通弹窗不会含），任一命中即确认，避免文案微调导致漏检。
+    """
+    for frame in iter_frames(page):
+        for hint in DAILY_LIMIT_HINTS:
+            if _find_visible_text(frame, hint) is not None:
+                return True
+    return False
+
 
 def _find_visible_text(frame: Frame, text: str) -> Locator | None:
     try:

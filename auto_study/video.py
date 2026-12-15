@@ -8,9 +8,11 @@ from playwright.sync_api import Page
 from .checkin import CheckinHandler
 from .config import Config
 from .dialogs import (
+    DailyLimitError,
     SessionExpiredError,
     dismiss_session_expired_dialog,
     handle_multi_course_dialog,
+    has_daily_limit_dialog,
     has_multi_course_dialog,
     has_session_expired_dialog,
 )
@@ -67,6 +69,10 @@ class VideoLearner:
             # 模拟真人偶尔滚动页面
             if self.humanizer:
                 self.humanizer.maybe_scroll(page)
+
+            # 0) 最高优先：每日学习时长上限弹窗——出现即当天后续学习无效，立即停
+            if has_daily_limit_dialog(page):
+                raise DailyLimitError("今日学习时长已达平台上限")
 
             # 0) 最高优先：登录态失效弹窗（"您已退出登录，请重新登录"）
             #    处理：点确定 → 页面自动刷新 → 定位未 100% 的片段播放（默认会从第一个播）
@@ -331,11 +337,17 @@ class VideoLearner:
         logger.warning("刷新后视频列表存在但无法定位未完成片段")
         return "fail"
 
+    def _check_daily_limit(self, page: Page) -> None:
+        """等待/播放期间检测每日时长上限弹窗，命中立即抛异常停止（当天学也无效）。"""
+        if has_daily_limit_dialog(page):
+            raise DailyLimitError("今日学习时长已达平台上限")
+
     def _wait_for_video(self, page: Page, seconds: int) -> bool:
         deadline = time.time() + seconds
         while time.time() < deadline:
             if active_video(page) is not None:
                 return True
+            self._check_daily_limit(page)  # 每日时长上限
             # 登录态失效弹窗：点确定→刷新；能恢复就继续等，不能则抛出
             if has_session_expired_dialog(page):
                 res = self._recover_after_session_dialog(page)
@@ -384,6 +396,7 @@ class VideoLearner:
         old_idx = self._current_item_idx(page)
         deadline = time.time() + timeout
         while time.time() < deadline:
+            self._check_daily_limit(page)
             try:
                 if page.is_closed():
                     return False
@@ -515,6 +528,7 @@ class VideoLearner:
         """
         deadline = time.time() + timeout
         while time.time() < deadline:
+            self._check_daily_limit(page)
             # 登录态失效弹窗：点确定→刷新；能恢复就继续等列表，不行则抛出
             if has_session_expired_dialog(page):
                 res = self._recover_after_session_dialog(page)
