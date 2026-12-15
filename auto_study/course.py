@@ -42,13 +42,14 @@ class CourseRunner:
                     page = self.navigator.navigate_to_classroom(page)
                     ok = True
                     break
-                except RuntimeError as e:
+                except Exception as e:
                     last_err = e
                     if isinstance(e, LoginTimeoutError):
                         # 登录未完成：不要再重试（否则又要等一轮登录超时）
                         logger.warning("登录未完成，停止重试: %s", e)
                         break
-                    logger.warning("入口引导第 %d 次失败: %s", attempt, e)
+                    # 包含 Playwright Error（如导航被页面自身跳转打断：Navigation ... interrupted by ...）
+                    logger.warning("入口引导第 %d 次失败: %s", attempt, str(e).splitlines()[0][:160])
                     time.sleep(3)
             if not ok:
                 logger.error("入口引导失败（已重试）: %s", last_err)

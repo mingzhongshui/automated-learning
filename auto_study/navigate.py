@@ -92,27 +92,76 @@ class Navigator:
         logger.info("已进入 ttcdw: %s", work.url[:70])
 
         # 5) 若在落地页，点"立即学习"进入课程列表
-        if "/h/spec/" in work.url or "/myClassroom" not in work.url:
+        #    注意：刚进入 ttcdw 时页面可能还停在 casLogin 页（落地页/按钮尚未渲染），
+        #    先等落地页出现再点，否则按钮找不到（点了也白点）
+        if "/myClassroom" not in (work.url or ""):
+            if "/h/spec/" not in (work.url or ""):
+                land = self._wait_and_get_page(work, "/h/spec/", timeout=20)
+                if land is not None:
+                    work = land
+                    time.sleep(1)
             logger.info("点击【立即学习】进入课程列表")
             self._click_learn_now(work)
 
         # 6) 关键：等待课程列表真正出现（跳转有延迟，含 casLogin→落地页→center 多跳）
-        work = self._wait_for_classroom(work, timeout=30)
-        if work is None:
-            # 兜底：此时已带令牌跳转过，ttcdw cookie 已就绪，直接打开课程列表页
+        tt_page = work
+        found = self._wait_for_classroom(tt_page, timeout=30)
+
+        if found is None:
+            # 6b) 落地页可能刚出来：再等落地页，点一次"立即学习"再等
+            landing = self._wait_and_get_page(tt_page, "/h/spec/", timeout=10)
+            if landing is not None:
+                logger.info("落地页已到达，再次点击【立即学习】")
+                time.sleep(1)
+                self._click_learn_now(landing)
+                found = self._wait_for_classroom(landing, timeout=20)
+
+        if found is None:
+            # 6c) 兜底：此时已带令牌跳转过，ttcdw cookie 已就绪，直接打开课程列表页
+            #     页面可能还在自身跳转（会打断 goto）→ 用重试版跳转，不直接抛错
             logger.warning("等待课程列表超时，尝试直接打开 entry_url（令牌已注入）")
+            work = None
             for pg in page.context.pages:
                 if not pg.is_closed() and "ttcdw.cn" in pg.url:
                     work = pg
                     break
             if work is None:
                 work = page
-            work.goto(self.cfg.entry_url, wait_until="domcontentloaded")
+            self._goto_retry(work, self.cfg.entry_url, ok_fragment="myClassroom")
             time.sleep(3)
-            work = self._wait_for_classroom(work, timeout=15)
-            if work is None:
-                raise RuntimeError("点击后立即学习，且直接打开课程列表页也失败")
+            found = self._wait_for_classroom(work, timeout=15)
+
+        if found is None:
+            raise RuntimeError("点击后立即学习，且直接打开课程列表页也失败")
+        work = found
         logger.info("课程列表已就绪: %s", work.url[:80])
+
+    def _goto_retry(self, page: Page, url: str, attempts: int = 3, ok_fragment: str | None = None) -> bool:
+        """打开 URL；若页面自身正在跳转把 goto 打断（Playwright 抛 interrupted）则等稳定后重试。
+
+        典型场景：点击"立即学习"后页面在 casLogin→落地页之间多跳，
+        此时程序兜底 goto 会被页面自身的导航打断，不能直接让整个流程失败。
+        """
+        for i in range(1, attempts + 1):
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                return True
+            except Exception as e:
+                first_line = str(e).splitlines()[0][:140] if str(e) else type(e).__name__
+                logger.warning("打开页面第 %d 次被打断/失败: %s", i, first_line)
+                # 页面可能自己正在跳：等它稳定一会儿；若已到目标片段也算成功
+                try:
+                    page.wait_for_load_state("domcontentloaded", timeout=5000)
+                except Exception:
+                    pass
+                if ok_fragment:
+                    try:
+                        if ok_fragment in (page.url or ""):
+                            return True
+                    except Exception:
+                        pass
+                time.sleep(2)
+        return False
         # 清理重复标签：关闭其他 myClassroom/ttcdw 标签，只保留一个工作页
         self._dedupe_tabs(work)
         try:
