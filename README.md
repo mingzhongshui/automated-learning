@@ -93,7 +93,7 @@ python -m pip install pywebview pyinstaller
 python build_exe.py
 ```
 
-产物：`dist/daka/daka.exe`。首次运行如果没找到登录态，窗口会进入“等待登录”状态，直接在弹出的浏览器中登录即可，之后自动继续；登录态只存在本机 `dist/daka/state/auth_state.json`。
+产物：`dist/daka/daka.exe`。**双击后先显示“准备就绪”页，不会自动打开浏览器**：先点右上角「设置」确认学习时段等，再点「开始学习」——此时才会打开浏览器。如果没找到登录态，窗口会进入“等待登录”状态并提示去浏览器登录，登录后自动继续；**若超时未登录，程序会停止并关闭浏览器，不会带着失效会话继续跳页**。登录态只存在本机 `dist/daka/state/auth_state.json`。
 
 ### 分享给别人
 

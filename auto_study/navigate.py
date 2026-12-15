@@ -22,6 +22,7 @@ from .humanize import Humanizer
 from .locator import iter_frames
 from .logger import logger
 from .status import update_status
+from .uilog import ui_log
 
 
 class LoginTimeoutError(RuntimeError):
@@ -320,11 +321,14 @@ class Navigator:
         login_url = self.cfg.login_url or self.cfg.entry_url
         logger.info("打开 SSO 登录页：请在浏览器中完成登录（账号密码 / 短信验证码）")
         logger.info("检测到登录成功会自动保存并继续，无需回到终端按回车（最长等待 %d 秒）", timeout)
-        update_status(state="waiting_login", message="请在浏览器中完成登录", login_deadline=time.time() + timeout)
+        msg = f"请在弹出的浏览器中登录账号（最多等待 {timeout // 60} 分钟），登录成功后自动继续"
+        ui_log(msg)
+        update_status(state="waiting_login", message=msg, login_deadline=time.time() + timeout)
         page.goto(login_url, wait_until="domcontentloaded")
         if not self._wait_login_success(page, timeout=timeout):
             logger.warning("等待登录未完成（超时或被取消）")
-            update_status(state="error", message="等待登录超时，请重新启动")
+            ui_log("未检测到登录，已停止并关闭浏览器；请重新打开工具并登录")
+            update_status(state="error", message="等待登录超时，浏览器已关闭；请重新启动并登录")
             return False
 
         # 自动保存登录态（storage_state：cookies + localStorage）
@@ -397,23 +401,53 @@ class Navigator:
     def _home_not_logged_in(self, page: Page) -> bool:
         """判断智慧教育首页是否【未登录】。
 
-        已登录首页顶部显示用户名（如"冯* 教职工"），未登录则有"登 录"按钮。
-        必须检查 is_visible()，因为页面常有隐藏的登录表单残留。
+        关键：不能只找"登录"按钮——首页未登录态的按钮可能是 <a> 而非 <button>，
+        过去因此误判"已登录"，跳过登录直接点 banner，最后卡在 ttcdw 登录页。
+        现在采用【正向识别已登录】：可见的用户名元素（如"冯* 教职工"）才算已登录；
+        找不到就保守判定未登录（宁可多登录，不要带着失效会话乱跳）。
         """
         for pg in page.context.pages:
             try:
                 if pg.is_closed() or "jx.smartedu.cn" not in pg.url:
                     continue
-                # 可见的"登录"按钮 = 未登录
-                for name in ("登 录", "登录"):
-                    btn = pg.get_by_role("button", name=name)
-                    for i in range(btn.count()):
-                        if btn.nth(i).is_visible():
-                            logger.warning("首页检测到可见登录按钮，判定登录态失效")
-                            return True
+                # ① 正向：可见的用户名 = 已登录（不限定 id/class，兼容站点改版）
+                user = pg.locator("#ebgnav-navUserinfo, a.userinfo-link, [id*='navUserinfo'], .userinfo-link")
+                found_user = False
+                for i in range(min(user.count(), 5)):
+                    u = user.nth(i)
+                    try:
+                        if u.is_visible() and (u.inner_text() or "").strip():
+                            found_user = True
+                            break
+                    except Exception:
+                        continue
+                if not found_user:
+                    # 退化：页面可见文本里出现"教职工 / 学生 / 用户*"等身份标志
+                    try:
+                        txt = pg.locator("body").inner_text(timeout=2000) or ""
+                        if any(k in txt for k in ("教职工", "学生", "教师", "用户名")):
+                            found_user = True
+                    except Exception:
+                        pass
+                if found_user:
+                    logger.debug("首页检测到用户名，判定已登录")
+                    return False
+                # ② 反向：可见的"登录"按钮/链接 = 未登录
+                for name in ("登 录", "登录", "登陆"):
+                    for sel in (f"button:has-text('{name}')", f"a:has-text('{name}')", f"text={name}"):
+                        loc = pg.locator(sel)
+                        for i in range(min(loc.count(), 5)):
+                            try:
+                                if loc.nth(i).is_visible():
+                                    logger.warning("首页检测到可见登录入口，判定登录态失效")
+                                    return True
+                            except Exception:
+                                continue
             except Exception:
                 continue
-        return False
+        # ③ 找不到用户名 → 保守判定未登录
+        logger.warning("首页未检测到用户名标志，判定为未登录（触发登录流程）")
+        return True
 
     def _click_banner(self, page: Page) -> bool:
         """逐个尝试首页 banner，找到跳转到 ttcdw 的那张。

@@ -72,6 +72,17 @@
     <div id="cats" class="cats"></div>
   </div>
 
+  <!-- 就绪页：用户确认设置后再点【开始学习】 -->
+  <div id="idleCard" class="card loginbox">
+    <h2>准备就绪</h2>
+    <p>请先确认设置（右上角「设置」可改学习时段等），然后点击下方按钮开始学习。<br>点击后程序才会打开浏览器。</p>
+    <div class="tip">第一次使用需要在弹出的浏览器中登录自己的账号，登录后会自动继续。</div>
+    <div style="display:flex;gap:10px;margin-top:12px;align-items:center;">
+      <button id="btnStart" class="primary">开始学习</button>
+      <button id="btnSettings2">先去设置</button>
+    </div>
+  </div>
+
   <div id="loginCard" class="card loginbox hide">
     <h2>需要重新登录</h2>
     <p>登录态已失效，已为你打开智慧教育登录页。<br>请在浏览器中完成登录（账号密码或短信验证码）。</p>
@@ -113,7 +124,7 @@
 </div>
 
 <script>
-  const LOG_STATE = { checking:'正在检查登录态', waiting:'休眠等待中', learning:'学习中', waiting_login:'等待登录', done:'已完成', error:'出错了' };
+  const LOG_STATE = { idle:'尚未开始', checking:'正在检查登录态', waiting:'休眠等待中', learning:'学习中', waiting_login:'等待登录', done:'已完成', error:'出错了' };
   let logOffset = 0, apiReady = false, logMode = 'user', lastLogText = '';
   const $ = id => document.getElementById(id);
 
@@ -145,9 +156,10 @@
       $('badge').className = 'badge state-' + s.state;
       $('stateText').textContent = LOG_STATE[s.state] || s.state;
       $('clock').textContent = new Date().toLocaleTimeString('zh-CN', {hour12:false});
-      const hideStudy = s.state === 'waiting_login' || s.state === 'waiting';
+      const hideStudy = s.state === 'waiting_login' || s.state === 'waiting' || s.state === 'idle';
       $('studyCard').classList.toggle('hide', hideStudy);
       $('loginCard').classList.toggle('hide', s.state !== 'waiting_login');
+      $('idleCard').classList.toggle('hide', s.state !== 'idle');
 
       if (!hideStudy && s.state !== 'error') {
         const list = s.session_courses || [];
@@ -201,11 +213,29 @@
   $('btnStop').onclick = () => window.pywebview.api.stop();
   $('btnRelogin').onclick = () => window.pywebview.api.open_login();
   $('btnCancel').onclick = () => window.pywebview.api.stop();
+  $('btnStart').onclick = async () => {
+    try {
+      const r = await pywebview.api.start();
+      if (r && r.message) $('stateText').textContent = r.message;
+    } catch (e) { $('stateText').textContent = '启动失败：' + e; }
+  };
+  $('btnSettings2').onclick = openSettings;
 
   // ---------- 设置面板 ----------
   async function openSettings() {
-    const s = await pywebview.api.get_settings();
-    if (!s || !s.active_hours) { $('settingsMsg').textContent = '读取设置失败'; return; }
+    let s;
+    try {
+      s = await pywebview.api.get_settings();
+    } catch (e) {
+      $('settingsBody').innerHTML = '<div style="color:var(--err)">读取设置失败：' + esc(String(e)) + '</div>';
+      $('settingsMask').classList.remove('hide');
+      return;
+    }
+    if (!s || !s.active_hours) {
+      $('settingsBody').innerHTML = '<div style="color:var(--err)">读取设置失败，配置可能损坏，请检查 config.yaml</div>';
+      $('settingsMask').classList.remove('hide');
+      return;
+    }
     const hourRows = s.active_hours.length
       ? s.active_hours.map((h,i) => `<div class="hour-row" style="display:flex;gap:6px;margin-bottom:6px;">
           <input type="time" value="${esc(h.start)}" data-h="start" style="flex:1;padding:5px;border:1px solid var(--line);border-radius:5px;">

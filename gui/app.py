@@ -18,6 +18,7 @@ import webview
 from auto_study.config import Config, PROJECT_ROOT
 from auto_study.logger import logger
 from auto_study.status import DEFAULT_STATUS, StatusStore
+from auto_study.uilog import ui_log
 
 STATUS_FILE = PROJECT_ROOT / "state" / "status.json"
 LOG_FILE = PROJECT_ROOT / "logs" / "study.log"      # 开发者完整日志
@@ -232,6 +233,16 @@ class Api:
     def stop(self) -> None:
         stop_worker()
 
+    def start(self) -> dict[str, Any]:
+        """用户点【开始学习】后才启动浏览器/学习进程。"""
+        if _worker is not None and _worker.poll() is None:
+            return {"ok": True, "message": "学习任务已在运行"}
+        start_worker()
+        if _worker is not None and _worker.poll() is None:
+            ui_log("已启动学习任务")
+            return {"ok": True, "message": "正在启动…"}
+        return {"ok": False, "message": "启动失败，请查看日志"}
+
     def open_login(self) -> None:
         try:
             cfg = Config.load(str(PROJECT_ROOT / "config.yaml"))
@@ -263,6 +274,10 @@ def run() -> None:
         bring_existing_to_front()
         return
 
+    # 就绪态：只显示"等待开始"，不启动浏览器
+    STATUS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    StatusStore(STATUS_FILE).update(**{**DEFAULT_STATUS, "state": "idle", "message": "已就绪，请点击【开始学习】"})
+
     api = Api()
     window = webview.create_window(
         "daka · 继续教育学习助手",
@@ -273,4 +288,5 @@ def run() -> None:
         resizable=True,
     )
     window.events.closing += on_closing
-    webview.start(func=start_worker)
+    # 不再自动启动学习：窗口先显示就绪页，用户点【开始学习】才启动浏览器
+    webview.start()
