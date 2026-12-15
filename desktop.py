@@ -12,6 +12,13 @@ from auto_study.logger import logger
 
 
 def main() -> None:
+    # 后台学习进程（GUI 用 --worker 拉起）：绝不能进入 GUI，否则两套 WebView2 抢句柄
+    if "--worker" in sys.argv:
+        from auto_study.config import Config
+        from main import cmd_run
+        cmd_run(Config.load("config.yaml"))
+        return
+
     logger.info("=== 桌面端启动 ===")
     from gui.app import run
     run()

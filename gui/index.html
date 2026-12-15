@@ -81,7 +81,7 @@
 </div>
 
 <script>
-  const LOG_STATE = { checking:'正在检查登录态', learning:'学习中', waiting_login:'等待登录', done:'已完成', error:'出错了' };
+  const LOG_STATE = { checking:'正在检查登录态', waiting:'休眠等待中', learning:'学习中', waiting_login:'等待登录', done:'已完成', error:'出错了' };
   let logOffset = 0;
   let apiReady = false;
   const $ = id => document.getElementById(id);
@@ -98,9 +98,11 @@
       $('badge').className = 'badge state-' + s.state;
       $('stateText').textContent = LOG_STATE[s.state] || s.state;
       $('clock').textContent = new Date().toLocaleTimeString('zh-CN', {hour12:false});
-      $('studyCard').classList.toggle('hide', s.state === 'waiting_login');
+      $('studyCard').classList.toggle('hide', s.state === 'waiting_login' || s.state === 'waiting');
       $('loginCard').classList.toggle('hide', s.state !== 'waiting_login');
-      if (s.state !== 'waiting_login') {
+      if (s.state === 'waiting') {
+        $('courseName').textContent = s.message || '休眠等待中';
+      } else if (s.state !== 'waiting_login') {
         $('courseName').textContent = '正在学习：' + (s.course || '当前课程');
         $('barFill').style.width = (s.pct || 0) + '%';
         $('segText').textContent = (s.segment || '准备中') + ' · ' + Math.round(s.pct || 0) + '%';

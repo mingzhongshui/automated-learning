@@ -42,11 +42,16 @@ class StatusStore:
     def enabled(self) -> bool:
         return self.path is not None
 
+    def _target(self) -> Path | None:
+        """path 未显式指定时，每次读取环境变量（避免单例在 import 时锁定旧路径）。"""
+        return self.path if self.path is not None else status_path()
+
     def read(self) -> dict[str, Any]:
-        if not self.enabled:
+        target = self._target()
+        if target is None:
             return dict(DEFAULT_STATUS)
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            data = json.loads(target.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 return {**DEFAULT_STATUS, **data}
         except Exception:
@@ -54,19 +59,20 @@ class StatusStore:
         return dict(DEFAULT_STATUS)
 
     def update(self, **fields: Any) -> None:
-        if not self.enabled:
+        target = self._target()
+        if target is None:
             return
         data = self.read()
         data.update(fields)
         data["updated_at"] = time.time()
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
+            target.parent.mkdir(parents=True, exist_ok=True)
             # 原子写：避免 GUI 读到半截 JSON
-            fd, tmp = tempfile.mkstemp(prefix=".status-", suffix=".json", dir=str(self.path.parent))
+            fd, tmp = tempfile.mkstemp(prefix=".status-", suffix=".json", dir=str(target.parent))
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
                     json.dump(data, f, ensure_ascii=False)
-                os.replace(tmp, self.path)
+                os.replace(tmp, target)
             except Exception:
                 try:
                     os.unlink(tmp)
@@ -74,7 +80,7 @@ class StatusStore:
                     pass
                 raise
         except Exception:
-            pass  # 状态写入失败绝不影响学习主流程
+            pass  # 状态写入失败绝不会影响学习主流程
 
 
 def read_status(path: Path) -> dict[str, Any]:

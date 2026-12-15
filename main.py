@@ -43,11 +43,11 @@ def cmd_login(cfg: Config) -> None:
 def cmd_run(cfg: Config) -> None:
     logger.info("=== 学习模式 ===")
     update_status(state="checking", message="正在检查登录态…", course="", segment="", pct=0)
+    humanizer = Humanizer(cfg)
+    humanizer.wait_until_active()  # 时段限制：先等，不在时段内不启动浏览器（省资源）
     with BrowserSession(cfg) as s:
         if not cfg.state_path.exists():
             logger.info("未找到登录态：会先打开 SSO 登录页，登录成功后自动开始学习")
-        humanizer = Humanizer(cfg)
-        humanizer.wait_until_active()  # 时段限制：不在允许时段则休眠等待
         checkin = CheckinHandler(cfg, humanizer)
         learner = VideoLearner(cfg, checkin, humanizer)
         navigator = Navigator(cfg, humanizer)

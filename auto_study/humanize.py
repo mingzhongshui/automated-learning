@@ -129,11 +129,42 @@ class Humanizer:
         hh, mm = s.strip().split(":")
         return dtime(int(hh), int(mm))
 
-    def wait_until_active(self, check_interval: int = 60) -> None:
-        """若不在允许时段，休眠等待到时段开始。"""
+    def next_active_at(self) -> str:
+        """返回下一个允许时段的开始时间（HH:MM），用于 GUI 显示等待原因。"""
+        from datetime import datetime
+        now_t = datetime.now().time()
+        starts = []
+        for h in self.cfg.active_hours:
+            try:
+                start = self._parse_time(h.start)
+            except Exception:
+                continue
+            if start > now_t:
+                starts.append(start)
+        if not starts and self.cfg.active_hours:
+            try:
+                starts.append(self._parse_time(self.cfg.active_hours[0].start))
+            except Exception:
+                pass
+        return starts[0].strftime("%H:%M") if starts else ""
+
+    def wait_until_active(self, check_interval: int = 10) -> None:
+        """若不在允许时段，休眠等待到时段开始（状态文件写入等待原因）。"""
         if self.is_active_time():
             return
-        logger.info("当前不在允许学习时段，进入休眠等待")
+        try:
+            from .status import update_status
+            at = self.next_active_at()
+            msg = f"当前不在允许学习时段，休眠等待至 {at} 自动继续" if at else "当前不在允许学习时段，休眠等待"
+            logger.info(msg)
+            update_status(state="waiting", message=msg)
+        except Exception:
+            logger.info("当前不在允许学习时段，进入休眠等待")
         while not self.is_active_time():
             time.sleep(check_interval)
+        try:
+            from .status import update_status
+            update_status(state="checking", message="进入允许学习时段，恢复运行…")
+        except Exception:
+            pass
         logger.info("进入允许学习时段，恢复运行")

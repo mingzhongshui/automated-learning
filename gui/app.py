@@ -14,6 +14,7 @@ from typing import Any
 import webview
 
 from auto_study.config import Config, PROJECT_ROOT
+from auto_study.logger import logger
 from auto_study.status import DEFAULT_STATUS, StatusStore
 
 STATUS_FILE = PROJECT_ROOT / "state" / "status.json"
@@ -59,7 +60,12 @@ def start_worker() -> None:
         StatusStore(STATUS_FILE).update(**{**DEFAULT_STATUS, "state": "checking", "message": "正在检查登录态…"})
         env = os.environ.copy()
         env["DAKA_STATUS_FILE"] = str(STATUS_FILE)
-        _worker = subprocess.Popen(worker_cmd(), cwd=str(PROJECT_ROOT), env=env)
+        try:
+            _worker = subprocess.Popen(worker_cmd(), cwd=str(PROJECT_ROOT), env=env)
+        except Exception as e:
+            logger.error("启动后台学习进程失败: %s", e)
+            StatusStore(STATUS_FILE).update(state="error", message=f"启动学习进程失败：{e}")
+            return
 
 
 def stop_worker() -> None:
