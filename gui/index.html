@@ -14,11 +14,12 @@
     --ease:cubic-bezier(.16,1,.3,1);
   }
   * { box-sizing:border-box; }
-  html,body { margin:0; min-height:100%; }
+  html,body { margin:0; height:100%; }
   body {
     font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
     margin:0; padding:16px; background:var(--bg); color:var(--ink); font-size:13px;
     -webkit-font-smoothing:antialiased;
+    display:flex; flex-direction:column; min-height:100dvh; overflow:hidden;
   }
   button,input,select { font-family:inherit; }
   :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
@@ -64,7 +65,13 @@
   .clock { font-size:11.5px; color:var(--muted); font-variant-numeric:tabular-nums; letter-spacing:.02em; }
 
   /* ---------- 内容区 ---------- */
-  .main { margin-top:14px; display:flex; flex-direction:column; gap:14px; }
+  /* 内容区独立滚动，footer 永远固定可见 */
+  .main {
+    margin-top:14px; display:flex; flex-direction:column; gap:14px;
+    flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; padding-right:4px;
+  }
+  .main::-webkit-scrollbar { width:7px; }
+  .main::-webkit-scrollbar-thumb { background:var(--line); border-radius:8px; }
   .card {
     background:var(--card); border:1px solid var(--line); border-radius:16px;
     padding:16px 18px; box-shadow:var(--shadow);
@@ -159,8 +166,12 @@
   }
   @keyframes rowIn { from{opacity:0;transform:translateY(-7px)} to{opacity:1;transform:none} }
 
-  /* 底栏 */
-  .footer { display:flex; align-items:center; gap:10px; padding:2px 4px; }
+  /* 底栏：固定在窗口底部，绝不随日志滚动被顶走 */
+  .footer {
+    flex:none; display:flex; align-items:center; gap:10px;
+    padding:12px 4px 2px; margin-top:12px; border-top:1px solid var(--line-2);
+    background:var(--bg);
+  }
   .footer .hint { flex:1; font-size:11.5px; color:var(--muted); }
 
   /* 按钮 */
@@ -270,11 +281,13 @@
     </div>
     <div id="logs" class="logs"></div>
   </div>
+</div>
 
-  <div class="footer">
-    <span class="hint">登录态：仅保存在本机 · 不上传</span>
-    <button id="btnStop" class="danger">停止学习</button>
-  </div>
+<!-- 底栏独立于滚动区，永远可见 -->
+<div class="footer">
+  <span class="hint">登录态：仅保存在本机 · 不上传</span>
+  <button id="btnResume" class="primary hide">继续学习</button>
+  <button id="btnStop" class="danger">停止学习</button>
 </div>
 
 <!-- 设置面板 -->
@@ -368,6 +381,10 @@
       $('studyCard').classList.toggle('hide', hideStudy);
       $('loginCard').classList.toggle('hide', s.state !== 'waiting_login');
       $('idleCard').classList.toggle('hide', s.state !== 'idle');
+      // 停止/完成/出错 → 显示"继续学习"；运行中 → 显示"停止学习"
+      const canResume = ['idle','done','error'].includes(s.state);
+      $('btnResume').classList.toggle('hide', !canResume);
+      $('btnStop').classList.toggle('hide', canResume);
 
       if (!hideStudy && s.state !== 'error') {
         const list = s.session_courses || [];
@@ -419,15 +436,18 @@
   }
   $('btnUser').onclick = () => setMode('user');
   $('btnDev').onclick = () => setMode('all');
-  $('btnStop').onclick = () => apiGet().stop();
-  $('btnRelogin').onclick = () => apiGet().open_login();
-  $('btnCancel').onclick = () => apiGet().stop();
-  $('btnStart').onclick = async () => {
+  async function startLearning() {
     try {
       const r = await apiGet().start();
       if (r && r.message) $('stateText').textContent = r.message;
+      setTimeout(tick, 300);  // 立即刷新按钮状态，不等下一秒轮询
     } catch (e) { $('stateText').textContent = '启动失败：' + e; }
-  };
+  }
+  $('btnStop').onclick = () => apiGet().stop();
+  $('btnRelogin').onclick = () => apiGet().open_login();
+  $('btnCancel').onclick = () => apiGet().stop();
+  $('btnStart').onclick = startLearning;
+  $('btnResume').onclick = startLearning;
   $('btnSettings2').onclick = openSettings;
 
   // ---------- 设置面板 ----------

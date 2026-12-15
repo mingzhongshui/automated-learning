@@ -87,12 +87,24 @@ def start_worker() -> None:
 
 
 def stop_worker() -> None:
+    """停止学习：连同 worker 启动的浏览器子进程一起结束（/T 杀进程树）。"""
     global _worker
     with _worker_lock:
         if _worker is not None and _worker.poll() is None:
-            _worker.terminate()
+            pid = _worker.pid
+            try:
+                # taskkill /T 连子进程（Playwright 启动的 msedge）一起杀，避免浏览器残留
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+            except Exception:
+                _worker.terminate()
+            try:
+                _worker.wait(timeout=5)
+            except Exception:
+                pass
         _worker = None
-    StatusStore(STATUS_FILE).update(state="done", message="已停止学习")
+    # 用 idle 而非 done：done 语义是"全部学完"，idle 表示"已停止，可重新开始"
+    StatusStore(STATUS_FILE).update(state="idle", message="已停止学习，可点击【继续学习】")
 
 
 class Api:
