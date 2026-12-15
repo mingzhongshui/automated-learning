@@ -26,13 +26,18 @@ UI_LOG_FILE = PROJECT_ROOT / "logs" / "ui.log"      # 普通用户人话日志
 HTML_FILE = PROJECT_ROOT / "gui" / "index.html"
 
 # 日志模式：user（默认，人话）/ all（开发者，完整）
+# show_log_switch=false（分享版）：隐藏切换按钮并锁死 user 模式
 try:
     _cfg = Config.load(str(PROJECT_ROOT / "config.yaml"))
     _log_mode = str(getattr(getattr(_cfg, "gui", None), "log_mode", "user")).lower()
+    _show_log_switch = bool(getattr(getattr(_cfg, "gui", None), "show_log_switch", True))
 except Exception:
     _log_mode = "user"
+    _show_log_switch = True
 if _log_mode not in ("user", "all"):
     _log_mode = "user"
+if not _show_log_switch:
+    _log_mode = "user"  # 分享版强制人话日志
 LOCK_HOST = "127.0.0.1"
 LOCK_PORT = 47621
 
@@ -124,8 +129,13 @@ class Api:
     def get_log_mode(self) -> str:
         return _log_mode
 
+    def get_show_log_switch(self) -> bool:
+        return _show_log_switch
+
     def set_log_mode(self, mode: str) -> str:
         global _log_mode
+        if not _show_log_switch:
+            return _log_mode  # 分享版：禁止切到开发者模式
         if str(mode).lower() in ("user", "all"):
             _log_mode = str(mode).lower()
         return _log_mode
@@ -173,7 +183,7 @@ class Api:
                         pass
             if "browser_channel" in settings:
                 data.setdefault("browser", {})["channel"] = str(settings["browser_channel"] or "msedge")
-            if "log_mode" in settings:
+            if "log_mode" in settings and _show_log_switch:
                 mode = str(settings["log_mode"]).lower()
                 if mode in ("user", "all"):
                     data.setdefault("gui", {})["log_mode"] = mode
@@ -190,7 +200,14 @@ class Api:
             lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
             out, i = [], 0
             scalar_keys = {"video_timeout_min", "login_timeout_sec", "entry_url", "login_url", "home_url"}
-            block_keys = {"active_hours": data.get("active_hours"), "browser": {"channel": (data.get("browser") or {}).get("channel")}, "gui": {"log_mode": (data.get("gui") or {}).get("log_mode")}}
+            block_keys = {
+                "active_hours": data.get("active_hours"),
+                "browser": {"channel": (data.get("browser") or {}).get("channel")},
+                "gui": {
+                    "log_mode": (data.get("gui") or {}).get("log_mode", "user"),
+                    "show_log_switch": bool((data.get("gui") or {}).get("show_log_switch", True)),
+                },
+            }
             while i < len(lines):
                 line = lines[i]
                 stripped = line.strip()

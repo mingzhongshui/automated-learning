@@ -15,9 +15,11 @@ home_url: "https://www.jx.smartedu.cn/home"
 login_timeout_sec: 300
 
 # 桌面窗口日志模式：user=只看人话日志（默认）；all=开发者模式，看完整 INFO/WARNING/ERROR/DEBUG
+# show_log_switch=false 时隐藏切换按钮并锁定 user 模式（分享给别人时由 pack_share.py 自动设置）
 # 窗口右下角也可临时切换；URL 变化请改本文件顶部的 entry_url/login_url/home_url，不要动窗口
 gui:
   log_mode: "user"
+  show_log_switch: true
 
 # 运行模式：single（单账号，当前版本）
 mode: "single"

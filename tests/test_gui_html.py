@@ -73,7 +73,7 @@ def main() -> None:
               active_hours:[], video_timeout_min:77, login_timeout_sec:99, browser_channel:'chrome',
               log_mode:'all', entry_url:'https://real/entry', login_url:'https://real/login', home_url:'https://real/home' }; },
             save_settings: async () => { window.__realCalls.push('save_settings'); return {ok:true,message:'真实API保存OK'}; },
-            get_log_mode: async () => 'all', set_log_mode: async m => m,
+            get_log_mode: async () => 'all', get_show_log_switch: async () => true, set_log_mode: async m => m,
             get_status: async () => ({state:'idle',session_courses:[],categories:[],pct:0}),
             get_logs: async () => ({text:'',offset:0}), start: async () => ({}), stop: async () => ({}), open_login: async () => {},
           }};

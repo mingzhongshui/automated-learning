@@ -59,7 +59,8 @@ class Selectors:
 
 @dataclass
 class GuiConfig:
-    log_mode: str = "user"   # user=人话日志；all=开发者完整日志（INFO/WARNING/ERROR/DEBUG）
+    log_mode: str = "user"        # user=人话日志；all=开发者完整日志（INFO/WARNING/ERROR/DEBUG）
+    show_log_switch: bool = True  # 是否显示"用户/开发者"切换按钮；分享版打包时设为 false
 
 
 @dataclass
@@ -135,7 +136,10 @@ class Config:
                 for h in hours_raw
                 if isinstance(h, dict)
             ],
-            gui=GuiConfig(log_mode=str(gui_raw.get("log_mode", "user") or "user")),
+            gui=GuiConfig(
+                log_mode=str(gui_raw.get("log_mode", "user") or "user"),
+                show_log_switch=bool(gui_raw.get("show_log_switch", True)),
+            ),
             selectors=Selectors(
                 study_button=sel_raw.get("study_button", "学习"),
                 study_button_css=sel_raw.get("study_button_css", "a.btn.study-btn"),

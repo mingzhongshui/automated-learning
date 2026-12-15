@@ -105,6 +105,8 @@ python pack_share.py
 
 生成 `dist/daka-分享版-YYYYMMDD.zip`（约 54MB），**自动排除登录态、状态文件、运行日志**，只保留 exe、依赖、界面和配置。
 
+**分享版还会锁定日志为"用户模式"**：config.yaml 里 `gui.log_mode: user` + `show_log_switch: false`，窗口里不再显示"用户/开发者模式"切换按钮，对方只能看到人话日志。自己用的绿色版保留切换按钮（`show_log_switch: true`）。
+
 对方：解压 → 双击 `daka.exe` → 首次在弹出的浏览器中登录自己的账号 → 之后免登录。全程不需要 Python。
 
 > 自己用：`build_exe.py` 会把本机登录态复制进 `dist/daka/state/`，省去登录；**分享前务必用 `pack_share.py`**，不要手动压缩整个目录。

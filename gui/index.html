@@ -126,7 +126,7 @@
 
 <script>
   const LOG_STATE = { idle:'尚未开始', checking:'正在检查登录态', waiting:'休眠等待中', learning:'学习中', waiting_login:'等待登录', done:'已完成', error:'出错了' };
-  let logOffset = 0, apiReady = false, logMode = 'user', lastLogText = '';
+  let logOffset = 0, apiReady = false, logMode = 'user', lastLogText = '', showLogSwitch = true;
   const $ = id => document.getElementById(id);
 
   function fmtDur(sec) {
@@ -156,7 +156,8 @@
         return { ok: true, message: '预览模式：设置仅保存在本浏览器，真实窗口会写入 config.yaml' };
       },
       get_log_mode: async () => mode,
-      set_log_mode: async (m) => { mode = m; return m; },
+      get_show_log_switch: async () => (saved.show_log_switch !== false),
+      set_log_mode: async (m) => { if (saved.show_log_switch === false) return mode; mode = m; return m; },
       get_status: async () => ({ state:'idle', message:'预览模式（未连接学习程序）', session_courses:[], categories:[], pct:0, course:'', segment:'', remaining:'' }),
       get_logs: async () => ({ text:'', offset:0 }),
       start: async () => ({ ok:false, message:'预览模式：请运行 daka.exe 后操作' }),
@@ -171,7 +172,14 @@
 
   function boot() {
     apiReady = true;
-    apiGet().get_log_mode().then(m => { logMode = m; updateModeButtons(); resetLogs(); });
+    Promise.all([apiGet().get_log_mode(), apiGet().get_show_log_switch()])
+      .then(([m, show]) => {
+        logMode = m; showLogSwitch = !!show;
+        // 分享版：隐藏切换按钮，锁定用户模式
+        $('btnUser').style.display = showLogSwitch ? '' : 'none';
+        $('btnDev').style.display = showLogSwitch ? '' : 'none';
+        updateModeButtons(); resetLogs();
+      });
     tick();
   }
   function updateModeButtons() {
@@ -240,6 +248,7 @@
   }
 
   async function setMode(m) {
+    if (!showLogSwitch) return;  // 分享版：不允许切换
     logMode = await apiGet().set_log_mode(m);
     updateModeButtons(); resetLogs(); tick();
   }
