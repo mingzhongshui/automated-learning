@@ -102,6 +102,9 @@
       $('loginCard').classList.toggle('hide', s.state !== 'waiting_login');
       if (s.state === 'waiting') {
         $('courseName').textContent = s.message || '休眠等待中';
+      } else if (s.state === 'error') {
+        $('courseName').textContent = '启动失败：' + (s.message || '未知错误');
+        $('barFill').style.width = '0%';
       } else if (s.state !== 'waiting_login') {
         $('courseName').textContent = '正在学习：' + (s.course || '当前课程');
         $('barFill').style.width = (s.pct || 0) + '%';

@@ -17,10 +17,23 @@ def main() -> None:
         "--collect-all", "webview",
         "desktop.py",
     ]
+    # --clean 会清空整个 dist：打包前先把用户改过的配置备份到源码目录外
+    dst_cfg = DIST / "config.yaml"
+    keep = ROOT / "config.user-keep.yaml"
+    had_user_cfg = dst_cfg.exists()
+    if had_user_cfg:
+        shutil_copy(dst_cfg, keep)
+        print("[提示] 打包前已备份用户配置 config.user-keep.yaml")
+
     subprocess.run(cmd, cwd=str(ROOT), check=True)
 
     DIST.mkdir(parents=True, exist_ok=True)
-    shutil_copy(ROOT / "config.yaml", DIST / "config.yaml")
+    if had_user_cfg:
+        shutil_copy(keep, dst_cfg)
+        keep.unlink(missing_ok=True)
+        print("[提示] 已还原用户修改后的 config.yaml（未用源码默认值覆盖）")
+    else:
+        shutil_copy(ROOT / "config.yaml", dst_cfg)
     (DIST / "gui").mkdir(parents=True, exist_ok=True)
     shutil_copy(ROOT / "gui" / "index.html", DIST / "gui" / "index.html")
 
