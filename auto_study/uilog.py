@@ -20,7 +20,10 @@ DEBUG_HINTS = (
 
 
 def ui_log(message: str, level: str = "INFO") -> None:
-    """写入人话日志（GUI 用户模式只显示这些）。"""
+    """写入人话日志（GUI 用户模式显示）：只保留时间 + 大白话，不带 [INFO] 等技术前缀。
+
+    level 参数保留兼容旧调用，但不写入文件——完整级别信息在 study.log（开发者模式）。
+    """
     if not message:
         return
     if any(h in message for h in DEBUG_HINTS):
@@ -28,6 +31,6 @@ def ui_log(message: str, level: str = "INFO") -> None:
     try:
         UI_LOG.parent.mkdir(parents=True, exist_ok=True)
         with UI_LOG.open("a", encoding="utf-8") as f:
-            f.write(f"{datetime.now().strftime('%H:%M:%S')} [{level}] {message}\n")
+            f.write(f"{datetime.now().strftime('%H:%M:%S')} {message}\n")
     except Exception:
         pass  # 人话日志失败绝不影响学习

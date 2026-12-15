@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from auto_study.status import DEFAULT_STATUS, StatusStore, read_status, record_course_time, status_path  # noqa: E402
-from auto_study.uilog import UI_LOG as UI_LOG_FILE  # noqa: E402
+from auto_study.uilog import UI_LOG as UI_LOG_FILE, ui_log  # noqa: E402
 from gui.app import Api, bring_existing_to_front, worker_cmd  # noqa: E402
 
 
@@ -38,6 +38,12 @@ def main() -> None:
         StatusStore().update(state="learning")  # 未启用时应无副作用（不抛错）
         print("CLI 未启用状态文件时无副作用 ✓")
 
+    # 人话日志格式：只有时间 + 大白话，不带 [INFO] 等技术前缀
+    ui_log("这是一条人话日志")
+    last = UI_LOG_FILE.read_text(encoding="utf-8").splitlines()[-1]
+    assert "[INFO]" not in last and "这是一条人话日志" in last, last
+    print("人话日志无 [INFO] 前缀 ✓ :", last)
+
     # 日志增量读取：API 默认读 ui.log（人话日志）
     api = Api()
     assert api.get_log_mode() == "user", api.get_log_mode()
@@ -45,7 +51,7 @@ def main() -> None:
     before = log.stat().st_size if log.exists() else 0
     r1 = api.get_logs(before)
     with log.open("a", encoding="utf-8") as f:
-        f.write("[INFO] GUI 测试日志行\n")
+        f.write("GUI 测试日志行\n")
     r2 = api.get_logs(r1["offset"])
     assert "GUI 测试日志行" in r2["text"], r2
     assert r2["offset"] > r1["offset"]

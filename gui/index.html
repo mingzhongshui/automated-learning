@@ -4,53 +4,210 @@
 <meta charset="utf-8">
 <title>daka · 继续教育学习助手</title>
 <style>
-  :root { --ok:#16a34a; --warn:#d97706; --err:#dc2626; --info:#2563eb; --line:#e5e7eb; --muted:#6b7280; --bg:#f8fafc; --card:#fff; }
-  * { box-sizing: border-box; }
-  body { font-family:"Microsoft YaHei","Segoe UI",sans-serif; margin:0; padding:14px; background:var(--bg); color:#111827; font-size:13px; }
-  .top { display:flex; align-items:center; gap:10px; padding:10px 14px; background:var(--card); border:1px solid var(--line); border-radius:10px; }
-  .logo { width:12px;height:12px;border-radius:3px;background:var(--info); }
-  .title { font-size:14px;font-weight:600; }
+  :root {
+    --bg:#faf9f5; --card:#ffffff; --ink:#1c1917; --ink-2:#57534e; --muted:#a8a29e;
+    --line:#e7e5e4; --line-2:#f5f5f4;
+    --accent:#c2603c;          /* 单一强调色：暖陶土，非 AI 蓝紫 */
+    --accent-deep:#9a4527; --accent-soft:#fbeee8;
+    --ok:#6b8e5a; --warn:#b7791f; --err:#b04a3a;
+    --shadow:0 1px 2px rgba(28,25,23,.03), 0 8px 24px -12px rgba(28,25,23,.10);
+    --ease:cubic-bezier(.16,1,.3,1);
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; min-height:100%; }
+  body {
+    font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
+    margin:0; padding:16px; background:var(--bg); color:var(--ink); font-size:13px;
+    -webkit-font-smoothing:antialiased;
+  }
+  button,input,select { font-family:inherit; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+  /* ---------- 顶栏：玻璃质感 ---------- */
+  .top {
+    display:flex; align-items:center; gap:11px; padding:11px 15px;
+    background:rgba(255,255,255,.82); backdrop-filter:blur(16px) saturate(1.3);
+    -webkit-backdrop-filter:blur(16px) saturate(1.3);
+    border:1px solid rgba(255,255,255,.9); border-radius:14px;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.7), var(--shadow);
+  }
+  .logo {
+    position:relative; width:22px; height:22px; border-radius:7px; flex:none;
+    background:linear-gradient(145deg,#d97757,#a94f30);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.35);
+  }
+  .logo::after {
+    content:""; position:absolute; inset:6px; border-radius:2px;
+    border:2px solid rgba(255,255,255,.92); border-right-color:transparent;
+    transform:rotate(-18deg);
+  }
+  .title { font-size:14px; font-weight:650; letter-spacing:-.02em; color:var(--ink); }
   .spacer { flex:1; }
-  .badge { display:inline-flex;align-items:center;gap:6px;font-size:12px; }
-  .dot { width:8px;height:8px;border-radius:50%;background:var(--muted); }
-  .state-learning .dot { background:var(--ok); } .state-learning { color:var(--ok); }
-  .state-waiting_login .dot, .state-checking .dot, .state-waiting .dot { background:var(--warn); }
-  .state-waiting_login, .state-checking, .state-waiting { color:var(--warn); }
-  .state-error .dot { background:var(--err); } .state-error { color:var(--err); }
-  .state-done .dot { background:var(--info); } .state-done { color:var(--info); }
-  .clock { font-size:12px;color:var(--muted); }
-  .main { margin-top:12px; display:flex; flex-direction:column; gap:12px; }
-  .card { background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px; }
-  .card h3 { margin:0 0 8px 0; font-size:13px; font-weight:600; }
-  .course-list { display:flex;flex-direction:column;gap:6px;max-height:150px;overflow:auto; }
-  .course-row { display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:#f8fafc;font-size:12px; }
-  .course-row .nm { flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
-  .course-row .dur { color:var(--muted); }
-  .course-row .tag { padding:2px 6px;border-radius:4px;background:#dbeafe;color:var(--info); }
-  .course-row .tag.done { background:#dcfce7;color:var(--ok); }
-  .summary { margin-top:8px;font-size:12px;color:var(--muted); }
-  .summary b { color:var(--info); }
-  .bar { height:8px;border-radius:4px;background:#e8edf3;overflow:hidden;margin-top:6px; }
-  .bar > i { display:block;height:100%;background:var(--ok);width:0; }
-  .now { font-size:12px;color:var(--muted);margin-top:8px; }
-  .cats { display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;font-size:12px; }
-  .cat { padding:3px 8px;border-radius:6px;background:#f1f5f9;color:var(--muted); }
-  .cat.done { background:#dcfce7;color:var(--ok); } .cat.learning { background:#dbeafe;color:var(--info); }
-  .log-title { display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-bottom:6px; }
-  .mode-btn { font-size:11px;padding:2px 8px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--muted);cursor:pointer; }
-  .mode-btn.on { background:var(--info);border-color:var(--info);color:#fff; }
-  .logs { font-family:Consolas,Menlo,monospace;font-size:12px;line-height:1.9;color:#4b5563;white-space:pre-wrap;max-height:340px;overflow:auto; }
-  .footer { display:flex;align-items:center;gap:10px; }
-  .footer .hint { flex:1;font-size:12px;color:var(--muted); }
-  button { font-family:inherit;font-size:13px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:#fff;color:#374151;cursor:pointer; }
-  button.primary { background:var(--info);border-color:var(--info);color:#fff; }
-  button.danger { background:#fef2f2;border-color:#fecaca;color:var(--err);font-weight:600; }
-  .loginbox { padding:16px; }
-  .loginbox h2 { font-size:15px;margin:0 0 8px 0; }
-  .loginbox p { margin:0 0 12px 0;color:var(--muted);line-height:1.6; }
-  .tip { background:#eff6ff;color:var(--info);border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.6; }
+
+  /* 状态徽章 + 呼吸灯（只动画 transform/opacity） */
+  .badge {
+    display:inline-flex; align-items:center; gap:7px; font-size:12px; font-weight:550;
+    padding:4px 10px 4px 8px; border-radius:999px; background:rgba(120,113,108,.07);
+    white-space:nowrap;
+  }
+  .dot { position:relative; width:7px; height:7px; border-radius:50%; background:currentColor; flex:none; }
+  .dot::after {
+    content:""; position:absolute; inset:-4px; border-radius:50%; background:currentColor;
+    animation:breathe 2.4s var(--ease) infinite; pointer-events:none;
+  }
+  @keyframes breathe { 0%{transform:scale(.55);opacity:.32} 75%,100%{transform:scale(1.7);opacity:0} }
+  .state-learning { color:var(--ok); } .state-learning .dot { background:var(--ok); }
+  .state-waiting_login,.state-checking,.state-waiting { color:var(--warn); }
+  .state-waiting_login .dot,.state-checking .dot,.state-waiting .dot { background:var(--warn); }
+  .state-error { color:var(--err); } .state-error .dot { background:var(--err); }
+  .state-done { color:var(--accent); } .state-done .dot { background:var(--accent); }
+  .clock { font-size:11.5px; color:var(--muted); font-variant-numeric:tabular-nums; letter-spacing:.02em; }
+
+  /* ---------- 内容区 ---------- */
+  .main { margin-top:14px; display:flex; flex-direction:column; gap:14px; }
+  .card {
+    background:var(--card); border:1px solid var(--line); border-radius:16px;
+    padding:16px 18px; box-shadow:var(--shadow);
+  }
+  .card h3 { margin:0 0 12px 0; font-size:13px; font-weight:650; letter-spacing:-.01em; color:var(--ink); }
+  .card-label { font-size:10.5px; font-weight:650; letter-spacing:.09em; text-transform:uppercase; color:var(--muted); }
+
+  /* 学习记录 */
+  .course-list { display:flex; flex-direction:column; gap:2px; max-height:158px; overflow:auto; margin-top:2px; }
+  .course-list::-webkit-scrollbar,.logs::-webkit-scrollbar,.setting-panel::-webkit-scrollbar { width:7px; }
+  .course-list::-webkit-scrollbar-thumb,.logs::-webkit-scrollbar-thumb,.setting-panel::-webkit-scrollbar-thumb { background:var(--line); border-radius:8px; }
+  .course-row {
+    display:flex; align-items:center; gap:9px; padding:8px 10px; border-radius:9px;
+    font-size:12px; transition:background .2s var(--ease), transform .2s var(--ease);
+  }
+  .course-row:hover { background:var(--bg); transform:translateX(2px); }
+  .course-row .nm { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); }
+  .course-row .dur { color:var(--ink-2); font-variant-numeric:tabular-nums; font-size:11.5px; }
+  .course-row .tag { padding:2px 7px; border-radius:5px; background:var(--accent-soft); color:var(--accent-deep); font-size:10.5px; font-weight:600; flex:none; }
+  .course-row .tag.done { background:#eef3e8; color:var(--ok); }
+  .summary {
+    margin-top:12px; padding-top:11px; border-top:1px solid var(--line-2);
+    font-size:12px; color:var(--ink-2); display:flex; align-items:baseline; gap:6px;
+  }
+  .summary b { color:var(--accent-deep); font-weight:650; font-variant-numeric:tabular-nums; }
+  .summary .sep { color:var(--line); }
+  .bar { height:6px; border-radius:99px; background:var(--line-2); overflow:hidden; margin-top:9px; }
+  .bar > i {
+    position:relative; display:block; height:100%; width:0; border-radius:99px;
+    background:linear-gradient(90deg,var(--accent),#d97757);
+    transition:width .5s var(--ease);
+  }
+  .bar > i::after {
+    content:""; position:absolute; inset:0;
+    background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent);
+    transform:translateX(-100%); animation:shimmer 2.4s var(--ease) infinite;
+  }
+  @keyframes shimmer { 0%{transform:translateX(-100%)} 60%,100%{transform:translateX(100%)} }
+  .now { font-size:11.5px; color:var(--muted); margin-top:9px; }
+  .cats { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  .cat { padding:3px 9px; border-radius:6px; background:var(--bg); color:var(--ink-2); font-size:11px; border:1px solid var(--line-2); }
+  .cat.done { background:#eef3e8; color:var(--ok); border-color:transparent; }
+  .cat.learning { background:var(--accent-soft); color:var(--accent-deep); border-color:transparent; }
+
+  /* 只读/等待卡片：非对称两栏 */
+  .loginbox { padding:20px 22px; }
+  .idle-grid { display:grid; grid-template-columns:1.35fr .65fr; gap:20px; align-items:center; }
+  .loginbox h2 { font-size:20px; margin:0 0 8px 0; letter-spacing:-.035em; font-weight:680; }
+  .loginbox p { margin:0 0 13px 0; color:var(--ink-2); line-height:1.7; font-size:12.5px; }
+  .tip {
+    background:var(--accent-soft); color:var(--accent-deep); border-radius:10px;
+    padding:10px 13px; font-size:12px; line-height:1.65;
+    border-left:3px solid var(--accent);
+  }
+  .btn-row { display:flex; gap:9px; margin-top:15px; align-items:center; }
+  .idle-art {
+    position:relative; height:110px; border-radius:14px; overflow:hidden;
+    background:radial-gradient(circle at 70% 30%, #fbeee8, #f5f5f4 70%);
+    border:1px solid var(--line-2);
+  }
+  .idle-art i {
+    position:absolute; border-radius:50%; border:1.5px solid rgba(194,96,60,.28);
+    animation:float 5s var(--ease) infinite;
+  }
+  .idle-art i:nth-child(1) { width:74px; height:74px; top:14px; left:22px; }
+  .idle-art i:nth-child(2) { width:48px; height:48px; top:32px; left:38px; animation-delay:-1.6s; border-color:rgba(194,96,60,.42); }
+  .idle-art i:nth-child(3) { width:16px; height:16px; top:48px; left:54px; background:var(--accent); border:none; animation-delay:-3s; }
+  @keyframes float { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-6px)} }
+
+  /* 实时日志 */
+  .log-title { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--ink-2); margin-bottom:10px; font-weight:600; }
+  .log-title .spacer { flex:1; }
+  .mode-btn {
+    font-size:10.5px; padding:3px 9px; border:1px solid var(--line); border-radius:99px;
+    background:var(--card); color:var(--muted); cursor:pointer; font-weight:550;
+    transition:transform .18s var(--ease), background .2s var(--ease), color .2s var(--ease);
+  }
+  .mode-btn:hover { transform:translateY(-1px); color:var(--ink-2); }
+  .mode-btn:active { transform:scale(.97); }
+  .mode-btn.on { background:var(--accent); border-color:var(--accent); color:#fff; box-shadow:0 3px 10px -3px rgba(194,96,60,.5); }
+  .logs {
+    font-family:"Cascadia Code",Consolas,Menlo,monospace; font-size:11.5px; line-height:1.85;
+    color:var(--ink-2); white-space:pre-wrap; max-height:340px; overflow:auto;
+    padding:4px 2px 4px 0;
+  }
+  .logs > div {
+    padding:2px 8px; border-left:2px solid transparent; border-radius:4px;
+    animation:rowIn .34s var(--ease) both;
+  }
+  .logs > div:first-child {
+    background:var(--accent-soft); border-left-color:var(--accent); color:var(--ink);
+  }
+  @keyframes rowIn { from{opacity:0;transform:translateY(-7px)} to{opacity:1;transform:none} }
+
+  /* 底栏 */
+  .footer { display:flex; align-items:center; gap:10px; padding:2px 4px; }
+  .footer .hint { flex:1; font-size:11.5px; color:var(--muted); }
+
+  /* 按钮 */
+  button {
+    font-size:12.5px; padding:8px 15px; border-radius:9px; border:1px solid var(--line);
+    background:var(--card); color:var(--ink-2); cursor:pointer; font-weight:550;
+    transition:transform .18s var(--ease), box-shadow .2s var(--ease), background .2s var(--ease), border-color .2s var(--ease);
+  }
+  button:hover { transform:translateY(-1px); border-color:var(--line); box-shadow:0 4px 12px -6px rgba(28,25,23,.18); }
+  button:active { transform:scale(.98); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; box-shadow:0 5px 14px -5px rgba(194,96,60,.55); }
+  button.primary:hover { box-shadow:0 7px 18px -6px rgba(194,96,60,.65); }
+  button.danger { background:#fff; border-color:#e8c4bd; color:var(--err); font-weight:600; }
+  button.danger:hover { background:#fdf5f3; }
+
+  /* ---------- 设置面板：玻璃遮罩 + 弹簧入场 ---------- */
+  #settingsMask { backdrop-filter:blur(5px); -webkit-backdrop-filter:blur(5px); }
+  .setting-panel {
+    background:#fff; border-radius:20px; width:560px; max-height:88vh; overflow:auto;
+    padding:22px 24px; box-shadow:0 24px 70px -20px rgba(28,25,23,.32), inset 0 1px 0 rgba(255,255,255,.8);
+    border:1px solid rgba(255,255,255,.9);
+    animation:panelIn .38s var(--ease) both;
+  }
+  @keyframes panelIn { from{opacity:0;transform:translateY(14px) scale(.975)} to{opacity:1;transform:none} }
+  .setting-panel h3 { margin:0; font-size:17px; letter-spacing:-.03em; font-weight:680; }
+  .setting-body { margin-top:18px; font-size:12.5px; }
+  .setting-body input,.setting-body select {
+    border:1px solid var(--line) !important; border-radius:8px !important;
+    padding:7px 9px !important; background:var(--bg) !important; color:var(--ink);
+    transition:border-color .2s var(--ease), box-shadow .2s var(--ease);
+  }
+  .setting-body input:focus,.setting-body select:focus {
+    outline:none; border-color:var(--accent) !important; box-shadow:0 0 0 3px rgba(194,96,60,.12) !important;
+  }
+  .setting-body details { border-top:1px solid var(--line-2); padding-top:12px; margin-top:14px; }
+  .setting-body summary { cursor:pointer; color:var(--muted); font-size:11.5px; list-style:none; }
+  .setting-body summary::-webkit-details-marker { display:none; }
+  .setting-body summary::before { content:"＋"; color:var(--accent); margin-right:6px; }
+  .setting-body details[open] summary::before { content:"－"; }
+
   /* 必须 !important：设置面板带 inline display:flex，普通 .hide 压不住 */
   .hide { display:none !important; }
+
+  /* 无障碍：降低动效 */
+  @media (prefers-reduced-motion: reduce) {
+    *,*::before,*::after { animation:none !important; transition:none !important; }
+  }
 </style>
 </head>
 <body>
@@ -59,36 +216,44 @@
   <span class="spacer"></span>
   <span id="badge" class="badge state-checking"><span class="dot"></span><span id="stateText">正在检查登录态</span></span>
   <span id="clock" class="clock"></span>
-  <button id="btnSettings" style="padding:4px 10px;font-size:12px;">设置</button>
+  <button id="btnSettings" style="padding:5px 12px;font-size:11.5px;">设置</button>
 </div>
 
 <div class="main">
   <!-- 区域2：本次运行的课程清单 -->
   <div id="studyCard" class="card hide">
+    <div class="card-label">SESSION RECORD</div>
     <h3>本次运行的学习记录</h3>
     <div id="courseList" class="course-list"><div class="course-row"><span class="nm">等待学习开始…</span></div></div>
     <div id="nowStudy" class="now"></div>
     <div class="bar"><i id="barFill"></i></div>
-    <div class="summary">本次累计学时：<b id="totalTime">0 分钟</b> · 已完成 <b id="doneCount">0</b> 门课程</div>
+    <div class="summary">本次累计学时 <b id="totalTime">0 分钟</b><span class="sep">/</span>已完成 <b id="doneCount">0</b> 门课程</div>
     <div id="cats" class="cats"></div>
   </div>
 
-  <!-- 就绪页：用户确认设置后再点【开始学习】 -->
+  <!-- 就绪页：非对称两栏 -->
   <div id="idleCard" class="card loginbox">
-    <h2>准备就绪</h2>
-    <p>请先确认设置（右上角「设置」可改学习时段等），然后点击下方按钮开始学习。<br>点击后程序才会打开浏览器。</p>
-    <div class="tip">第一次使用需要在弹出的浏览器中登录自己的账号，登录后会自动继续。</div>
-    <div style="display:flex;gap:10px;margin-top:12px;align-items:center;">
-      <button id="btnStart" class="primary">开始学习</button>
-      <button id="btnSettings2">先去设置</button>
+    <div class="idle-grid">
+      <div>
+        <div class="card-label">READY TO START</div>
+        <h2>准备就绪</h2>
+        <p>先确认学习时段等设置，再点击下方按钮。<br>点击后程序才会打开浏览器。</p>
+        <div class="tip">首次使用需在弹出的浏览器中登录自己的账号，成功后自动继续。</div>
+        <div class="btn-row">
+          <button id="btnStart" class="primary">开始学习</button>
+          <button id="btnSettings2">先去设置</button>
+        </div>
+      </div>
+      <div class="idle-art" aria-hidden="true"><i></i><i></i><i></i></div>
     </div>
   </div>
 
   <div id="loginCard" class="card loginbox hide">
+    <div class="card-label">LOGIN REQUIRED</div>
     <h2>需要重新登录</h2>
-    <p>登录态已失效，已为你打开智慧教育登录页。<br>请在浏览器中完成登录（账号密码或短信验证码）。</p>
-    <div class="tip">检测到登录成功后，会自动保存登录态并继续学习，无需回到这个窗口操作。</div>
-    <div style="display:flex;gap:10px;margin-top:12px;align-items:center;">
+    <p>登录态已失效，已为你打开登录页。<br>请在浏览器中完成登录（账号密码或短信验证码）。</p>
+    <div class="tip">检测到登录成功后会自动保存登录态并继续，无需回到这个窗口操作。</div>
+    <div class="btn-row">
       <button id="btnRelogin" class="primary">重新打开登录页</button>
       <button id="btnCancel">取消 / 退出</button>
       <span class="spacer"></span>
@@ -113,13 +278,13 @@
 </div>
 
 <!-- 设置面板 -->
-<div id="settingsMask" class="hide" style="position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:50;">
-  <div style="background:#fff;border-radius:12px;width:560px;max-height:88vh;overflow:auto;padding:18px 20px;box-shadow:0 12px 40px rgba(0,0,0,.2);">
-    <div style="display:flex;align-items:center;"><h3 style="margin:0;font-size:15px;">设置</h3><span class="spacer"></span><button id="btnCloseSettings" style="padding:3px 9px;font-size:12px;">关闭</button></div>
-    <div id="settingsBody" style="margin-top:14px;font-size:13px;"></div>
-    <div style="display:flex;gap:8px;margin-top:14px;align-items:center;">
+<div id="settingsMask" class="hide" style="position:fixed;inset:0;background:rgba(28,25,23,.38);display:flex;align-items:center;justify-content:center;z-index:50;">
+  <div class="setting-panel">
+    <div style="display:flex;align-items:center;"><h3>设置</h3><span class="spacer"></span><button id="btnCloseSettings" style="padding:4px 10px;font-size:11.5px;">关闭</button></div>
+    <div id="settingsBody" class="setting-body"></div>
+    <div class="btn-row" style="border-top:1px solid var(--line-2);padding-top:14px;margin-top:16px;">
       <button id="btnSaveSettings" class="primary">保存设置</button>
-      <span id="settingsMsg" style="font-size:12px;color:var(--muted);"></span>
+      <span id="settingsMsg" style="font-size:11.5px;color:var(--muted);"></span>
     </div>
   </div>
 </div>
