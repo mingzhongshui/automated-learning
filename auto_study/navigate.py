@@ -136,6 +136,14 @@ class Navigator:
         work = found
         logger.info("课程列表已就绪: %s", work.url[:80])
 
+        # 清理重复标签：关闭其他 myClassroom/ttcdw 标签，只保留一个工作页
+        self._dedupe_tabs(work)
+        try:
+            work.bring_to_front()
+        except Exception:
+            pass
+        return work
+
     def _goto_retry(self, page: Page, url: str, attempts: int = 3, ok_fragment: str | None = None) -> bool:
         """打开 URL；若页面自身正在跳转把 goto 打断（Playwright 抛 interrupted）则等稳定后重试。
 
@@ -162,13 +170,6 @@ class Navigator:
                         pass
                 time.sleep(2)
         return False
-        # 清理重复标签：关闭其他 myClassroom/ttcdw 标签，只保留一个工作页
-        self._dedupe_tabs(work)
-        try:
-            work.bring_to_front()
-        except Exception:
-            pass
-        return work
 
     # ---------- 一键登录：打开登录页 → 自动检测成功 → 自动保存 ----------
 
@@ -225,7 +226,10 @@ class Navigator:
                         logger.info("检测到已登录（SSO 停在登录页，首页确认为登录态）")
                         return True
                     login_seen_at = time.time()  # 没确认到，重置计时继续等
-                time.sleep(0.5)
+                try:
+                    page.wait_for_timeout(500)  # 派发事件，登录跳转后 URL 才及时可见
+                except Exception:
+                    time.sleep(0.5)
                 continue
 
             login_seen_at = None
@@ -233,7 +237,10 @@ class Navigator:
             if not self._home_not_logged_in(page):
                 logger.info("检测到登录成功: %s", url[:70])
                 return True
-            time.sleep(0.5)
+            try:
+                page.wait_for_timeout(500)
+            except Exception:
+                time.sleep(0.5)
         return False
 
     def _check_logged_in_via_new_tab(self, page: Page) -> bool:
@@ -304,7 +311,10 @@ class Navigator:
                         return pg
                 except Exception:
                     continue
-            time.sleep(1)
+            try:
+                page.wait_for_timeout(1000)  # 必须用 API 等待派发事件：time.sleep 不派发 → URL 变化看不见
+            except Exception:
+                time.sleep(1)
 
         # 超时兜底：若已在 center 页即使没识别到按钮也返回（让后续流程处理）
         for pg in page.context.pages:
@@ -326,7 +336,10 @@ class Navigator:
                         return pg
                 except Exception:
                     continue
-            time.sleep(0.5)
+            try:
+                page.wait_for_timeout(500)  # 派发事件，让 URL 变化及时可见（time.sleep 不派发）
+            except Exception:
+                time.sleep(0.5)
         return None
 
     def _home_not_logged_in(self, page: Page) -> bool:
@@ -389,14 +402,28 @@ class Navigator:
                     continue
                 # 用 JS 点击（绕过轮播遮挡）
                 img.evaluate("e => e.click()")
-                time.sleep(1.5)
-                # 检查是否出现 ttcdw 标签
-                for pg in page.context.pages:
-                    if not pg.is_closed() and "ttcdw.cn" in pg.url:
-                        logger.info("banner[%d] 成功跳转到 ttcdw", i)
-                        # 关闭点错开出的无关标签（保留 home 和 ttcdw）
-                        self._cleanup_stray_tabs(page)
-                        return True
+                time.sleep(1.2)
+                # 轮询等待新标签跳到 ttcdw（网络慢时 1.5 秒不够，会误判没跳而继续点下一张）
+                # 注意用 page.wait_for_timeout 而不是 time.sleep：sync API 要靠 API 调用派发浏览器事件
+                hit = None
+                deadline = time.time() + 4.5
+                while hit is None:
+                    for pg in page.context.pages:
+                        try:
+                            if not pg.is_closed() and "ttcdw.cn" in pg.url:
+                                hit = pg
+                                break
+                        except Exception:
+                            continue
+                    if hit is None:
+                        if time.time() > deadline:
+                            break
+                        page.wait_for_timeout(300)
+                if hit is not None:
+                    logger.info("banner[%d] 成功跳转到 ttcdw", i)
+                    # 关闭点错开出的无关标签（保留 home 和 ttcdw）
+                    self._cleanup_stray_tabs(page)
+                    return True
             except Exception:
                 continue
         return False
