@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """ttcdw 网培视频学习助手 - 命令行入口。
 
-用法:
-    python main.py login   # 首次：打开浏览器手动登录，保存登录态
-    python main.py run     # 自动学习
-    python main.py probe   # 抓取当前页面结构，辅助调试选择器
+用法（推荐一键）:
+    python main.py          # 一键：自动检测登录态 → 未登录自动弹登录页 → 登录后自动开始学习
+    python main.py login    # 只登录（自动检测成功并保存，无需按回车）
+    python main.py run      # 只学习（登录态无效时会自动打开登录页）
+    python main.py probe    # 抓取当前页面结构，辅助调试选择器
+    python main.py --version
 """
 from __future__ import annotations
 
@@ -14,6 +16,7 @@ import sys
 import time
 from pathlib import Path
 
+from auto_study.__version__ import __version__
 from auto_study.browser import BrowserSession
 from auto_study.checkin import CheckinHandler
 from auto_study.config import Config, PROJECT_ROOT
@@ -26,26 +29,21 @@ from auto_study.video import VideoLearner
 
 
 def cmd_login(cfg: Config) -> None:
+    """只登录：打开 SSO 登录页，自动检测登录成功并保存（不再按回车）。"""
     logger.info("=== 登录模式 ===")
     with BrowserSession(cfg) as s:
-        page = s.page
-        login_url = cfg.login_url or cfg.entry_url
-        page.goto(login_url, wait_until="domcontentloaded")
-        print("\n" + "=" * 50)
-        print("请在打开的浏览器中完成登录（智慧教育 SSO：账号密码 或 短信验证码）")
-        print("登录成功后，回到这里按【回车】保存登录态")
-        print("=" * 50)
-        input()
-        s.save_state()
-        logger.info("登录态已保存，下次运行 run 将自动登录")
+        nav = Navigator(cfg)
+        if nav.ensure_logged_in(s.page):
+            logger.info("登录态已保存，之后直接运行 python main.py 即可自动学习")
+        else:
+            logger.error("登录未完成，请重试: python main.py login")
 
 
 def cmd_run(cfg: Config) -> None:
     logger.info("=== 学习模式 ===")
     with BrowserSession(cfg) as s:
         if not cfg.state_path.exists():
-            logger.error("未找到登录态，请先运行: python main.py login")
-            return
+            logger.info("未找到登录态：会先打开 SSO 登录页，登录成功后自动开始学习")
         humanizer = Humanizer(cfg)
         humanizer.wait_until_active()  # 时段限制：不在允许时段则休眠等待
         checkin = CheckinHandler(cfg, humanizer)
@@ -113,13 +111,20 @@ def cmd_probe(cfg: Config) -> None:
         }, ensure_ascii=False, indent=2))
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="ttcdw 网培视频学习助手")
-    parser.add_argument("command", choices=["login", "run", "probe"],
-                        help="login=登录保存状态, run=自动学习, probe=抓取页面结构")
+    parser.add_argument(
+        "command", nargs="?", default="run", choices=["login", "run", "probe"],
+        help="缺省=run（一键：登录态无效时自动弹登录页，登录后自动学习）；"
+             "login=只登录（自动检测保存）；probe=抓取页面结构",
+    )
     parser.add_argument("-c", "--config", default="config.yaml", help="配置文件路径")
-    args = parser.parse_args()
+    parser.add_argument("-V", "--version", action="version", version=f"daka {__version__}")
+    return parser
 
+
+def main() -> None:
+    args = build_parser().parse_args()
     cfg = Config.load(args.config)
     {"login": cmd_login, "run": cmd_run, "probe": cmd_probe}[args.command](cfg)
 

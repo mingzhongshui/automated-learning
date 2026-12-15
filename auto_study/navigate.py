@@ -23,6 +23,10 @@ from .locator import iter_frames
 from .logger import logger
 
 
+class LoginTimeoutError(RuntimeError):
+    """等待手动登录超时 / 登录窗口被关闭（上层不应重试）。"""
+
+
 class Navigator:
     def __init__(self, cfg: Config, humanizer: Humanizer | None = None):
         self.cfg = cfg
@@ -31,7 +35,9 @@ class Navigator:
     def navigate_to_classroom(self, page: Page) -> Page:
         """走完整链路进入课程列表页，返回实际的工作 Page（banner 可能开新标签）。
 
-        抛出 RuntimeError 表示登录态失效，需要重新 login。
+        一键自愈：登录态有效直接走；无效/未登录时自动打开 SSO 登录页，
+        等用户登录成功后自动保存登录态（无需按回车），然后继续走链路。
+        等待登录超时会抛 LoginTimeoutError。
         """
         # 清理上次残留的 ttcdw 标签，保证每次导航从干净状态开始
         for pg in list(page.context.pages):
@@ -41,14 +47,8 @@ class Navigator:
             except Exception:
                 pass
 
-        login_url = self.cfg.login_url or self.cfg.entry_url
-        logger.info("从 SSO 出发进入学习平台: %s", login_url[:60])
-        page.goto(login_url, wait_until="domcontentloaded")
-        time.sleep(2)
-
-        # 1) SSO 的自动跳转不稳定（有时停在 login 页），主动导航到首页
-        #    登录态保存在 cookie/storage 中，home 会认；若失效则 home 会显示登录入口
-        home_url = "https://www.jx.smartedu.cn/home"
+        # 1) 直接到首页验证登录态（登录态在 storage_state 里，home 会认）
+        home_url = self._home_url()
         logger.info("导航到智慧教育首页（验证登录态）")
         page.goto(home_url, wait_until="domcontentloaded")
         # 等首页渲染（轮播、banner 异步加载），多给点时间
@@ -58,11 +58,16 @@ class Navigator:
             pass
         time.sleep(3)
 
-        # 2) 检查首页是否真的已登录（有可见登录按钮 = 登录态失效）
+        # 2) 未登录/登录态失效 → 自动进入登录流程（替代"报错 + 手动 login"）
         if self._home_not_logged_in(page):
-            raise RuntimeError(
-                "登录态已失效：智慧教育首页未识别到登录状态。请重新运行 python main.py login 登录。"
-            )
+            logger.info("未检测到有效登录态，自动进入登录流程")
+            if not self.ensure_logged_in(page):
+                raise LoginTimeoutError("登录未完成（超时或浏览器被关闭）")
+            try:
+                page.wait_for_load_state("networkidle", timeout=8000)
+            except Exception:
+                pass
+            time.sleep(2)
 
         # 3) 定位首页所在页面（可能是当前页或其他标签）
         work = page
@@ -115,6 +120,122 @@ class Navigator:
         except Exception:
             pass
         return work
+
+    # ---------- 一键登录：打开登录页 → 自动检测成功 → 自动保存 ----------
+
+    def _home_url(self) -> str:
+        return getattr(self.cfg, "home_url", "") or "https://www.jx.smartedu.cn/home"
+
+    @staticmethod
+    def _is_login_url(url: str) -> bool:
+        """是否停在登录页。注意 casLogin 也含 login，因此用带斜杠的 /login 判断。"""
+        return "/login" in (url or "").lower()
+
+    def _visible_login_form(self, page: Page) -> bool:
+        """登录页上是否显示了可见的登录表单/按钮（= 还等着用户输账号）。"""
+        try:
+            for sel in ("input[type='password']", "input#account", "input[name='account']"):
+                loc = page.locator(sel)
+                for i in range(min(loc.count(), 20)):
+                    if loc.nth(i).is_visible():
+                        return True
+            for name in ("登 录", "登录"):
+                btn = page.get_by_role("button", name=name)
+                for i in range(min(btn.count(), 20)):
+                    if btn.nth(i).is_visible():
+                        return True
+        except Exception:
+            pass
+        return False
+
+    def _wait_login_success(self, page: Page, timeout: int = 300) -> bool:
+        """等待用户完成登录（替代"回终端按回车"）。
+
+        成功判据：离开 /login 页且页面上不再有登录入口。
+        例外：已登录但 SSO 停在 /login 且没有登录表单 → 停留 3 秒后视为成功。
+        返回 False = 超时或窗口被关闭。
+        """
+        deadline = time.time() + timeout
+        login_seen_at: float | None = None
+        while time.time() < deadline:
+            try:
+                if page.is_closed():
+                    logger.warning("登录窗口已被关闭")
+                    return False
+                url = page.url
+            except Exception:
+                return False
+
+            if self._is_login_url(url):
+                if login_seen_at is None:
+                    login_seen_at = time.time()
+                if time.time() - login_seen_at > 3 and not self._visible_login_form(page):
+                    # 可能已登录但 SSO 停在 login 页（页面跳转中的瞬时空白也会没表单，
+                    # 所以必须用新标签去首页确认，避免误判）
+                    if self._check_logged_in_via_new_tab(page):
+                        logger.info("检测到已登录（SSO 停在登录页，首页确认为登录态）")
+                        return True
+                    login_seen_at = time.time()  # 没确认到，重置计时继续等
+                time.sleep(0.5)
+                continue
+
+            login_seen_at = None
+            # 已离开登录页：确认不是"未登录状态的首页"
+            if not self._home_not_logged_in(page):
+                logger.info("检测到登录成功: %s", url[:70])
+                return True
+            time.sleep(0.5)
+        return False
+
+    def _check_logged_in_via_new_tab(self, page: Page) -> bool:
+        """开一个临时标签访问首页，确认当前是否已登录（不打扰正在登录的页面）。"""
+        try:
+            check = page.context.new_page()
+        except Exception:
+            return False
+        try:
+            check.goto(self._home_url(), wait_until="domcontentloaded")
+            time.sleep(1)
+            return not self._home_not_logged_in(check)
+        except Exception:
+            return False
+        finally:
+            try:
+                check.close()
+            except Exception:
+                pass
+
+    def ensure_logged_in(self, page: Page, timeout: int | None = None) -> bool:
+        """打开 SSO 登录页并等待登录；成功后自动保存登录态并回到首页。
+
+        无需按回车：检测到登录成功立即保存 storage_state。
+        返回 True = 已登录并已保存；False = 超时或窗口被关闭。
+        """
+        timeout = int(timeout or getattr(self.cfg, "login_timeout_sec", 300) or 300)
+        login_url = self.cfg.login_url or self.cfg.entry_url
+        logger.info("打开 SSO 登录页：请在浏览器中完成登录（账号密码 / 短信验证码）")
+        logger.info("检测到登录成功会自动保存并继续，无需回到终端按回车（最长等待 %d 秒）", timeout)
+        page.goto(login_url, wait_until="domcontentloaded")
+        if not self._wait_login_success(page, timeout=timeout):
+            logger.warning("等待登录未完成（超时或被取消）")
+            return False
+
+        # 自动保存登录态（storage_state：cookies + localStorage）
+        try:
+            path = self.cfg.state_path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            page.context.storage_state(path=str(path))
+            logger.info("登录成功，已自动保存登录态: %s", path)
+        except Exception as e:
+            logger.warning("保存登录态失败: %s", e)
+
+        # 登录之后跳转到首页
+        try:
+            page.goto(self._home_url(), wait_until="domcontentloaded")
+            time.sleep(2)
+        except Exception:
+            pass
+        return True
 
     def _wait_for_classroom(self, page: Page, timeout: int) -> Page | None:
         """等待课程列表页出现（有"学习"按钮），返回所在页面。

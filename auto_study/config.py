@@ -55,6 +55,8 @@ class Selectors:
 class Config:
     entry_url: str = ""
     login_url: str = ""
+    home_url: str = "https://www.jx.smartedu.cn/home"
+    login_timeout_sec: int = 300
     mode: str = "single"
     browser: BrowserConfig = field(default_factory=BrowserConfig)
     state_file: str = "state/auth_state.json"
@@ -88,6 +90,8 @@ class Config:
         cfg = cls(
             entry_url=raw.get("entry_url", ""),
             login_url=raw.get("login_url", ""),
+            home_url=str(raw.get("home_url") or "https://www.jx.smartedu.cn/home"),
+            login_timeout_sec=int(raw.get("login_timeout_sec", 300)),
             mode=raw.get("mode", "single"),
             browser=BrowserConfig(
                 headless=bool(browser_raw.get("headless", False)),

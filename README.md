@@ -95,26 +95,31 @@ main.py run
 python -m pip install -r requirements.txt
 ```
 
-### 第一步：登录（只需一次）
+### 一键运行（推荐）
 
 ```bash
-python main.py login
+python main.py
 ```
 
-浏览器会打开**江西省智慧教育 SSO 登录页**，手动完成登录（账号密码 / 短信验证码）。确认能看到平台内容后，回到终端按回车，登录态保存到 `state/auth_state.json`。
+**不需要先 login 再 run**，一条命令搞定：
 
-### 第二步：自动学习
-
-```bash
-python main.py run
-```
+- 登录态有效 → 直接开始学习
+- 没有 / 登录态失效 → 自动打开 SSO 登录页 → **登录成功后自动保存登录态并继续学习**（无需回到终端按回车）
+- 中途按 `Ctrl+C` 停止，下次再跑从中断处继续
 
 程序依次完成：走令牌链路进入课程列表 → 跳过已完成 → 学习未完成课程 → 自动打卡 → 跟随连播 → 全部学完退出。
 
-按 `Ctrl+C` 可随时停止，会自动保存登录态；下次运行从中断处继续。
+### 其他命令（保留）
 
-> **为什么每次 run 都从 SSO 出发？**
-> ttcdw 的登录态依赖 SSO 带令牌跳转（`casLogin?account=令牌`）。直接访问课程列表页会被踢到 ttcdw 登录页，所以必须从 SSO 走完整链路。登录态失效时会提示重新 `login`。
+```bash
+python main.py login    # 只登录：打开 SSO 登录页，登录成功自动保存，不用按回车
+python main.py run      # 只学习（等效于无参数；登录态无效时会自动弹登录页）
+python main.py probe    # 抓取页面结构，辅助调试选择器
+python main.py --version
+```
+
+> **为什么每次都从 SSO 出发？**
+> ttcdw 的登录态依赖 SSO 带令牌跳转（`casLogin?account=令牌`）。直接访问课程列表页会被踢到 ttcdw 登录页，所以必须从 SSO 走完整链路。登录态失效时程序会自动弹出登录页，不需要你手动 `login`。
 
 ### 调试：抓取页面结构
 
@@ -136,6 +141,8 @@ python main.py probe
 |---|---|
 | `entry_url` | 课程列表页地址 |
 | `login_url` | SSO 登录页地址（登录与导航的起点） |
+| `home_url` | 智慧教育首页（判断登录态 / 登录成功后回到这里） |
+| `login_timeout_sec` | 自动弹出的登录页最长等待时间（秒），默认 300 |
 | `browser.headless` | `false` 有头（可见浏览器），`true` 无头。首次登录必须 `false` |
 | `browser.channel` | 浏览器通道，默认 `msedge`（用系统 Edge，无需下载内核） |
 | `poll_interval` | 播放状态轮询间隔（秒） |
@@ -186,7 +193,7 @@ active_hours:
 
 | 现象 | 处理 |
 |---|---|
-| 提示"登录态已失效" | 重新执行 `python main.py login` |
+| 提示"登录态失效 / 未登录" | 当前版本已改为**自动弹登录页**，登录成功自动保存并继续；也可手动 `python main.py login` |
 | 识别不到课程列表 / 打卡按钮 | 执行 `python main.py probe`，按结果调整 `selectors` |
 | 出现"您打开了多门课程"弹窗 | 程序会自动刷新恢复；若频繁出现，检查是否开了多个课程页 |
 | 某门课一直进不去 | 程序会跳过并继续下一门（容错行为）；持续失败则抓该页结构排查 |

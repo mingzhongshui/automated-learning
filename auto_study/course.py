@@ -18,7 +18,7 @@ from .config import Config
 from .humanize import Humanizer
 from .locator import active_video, iter_frames
 from .logger import logger
-from .navigate import Navigator
+from .navigate import LoginTimeoutError, Navigator
 from .video import VideoLearner
 
 
@@ -43,6 +43,10 @@ class CourseRunner:
                     break
                 except RuntimeError as e:
                     last_err = e
+                    if isinstance(e, LoginTimeoutError):
+                        # 登录未完成：不要再重试（否则又要等一轮登录超时）
+                        logger.warning("登录未完成，停止重试: %s", e)
+                        break
                     logger.warning("入口引导第 %d 次失败: %s", attempt, e)
                     time.sleep(3)
             if not ok:
