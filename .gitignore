@@ -26,3 +26,6 @@ tests/_test.log
 
 # 分享包（体积大、每次重新生成）
 dist/daka-分享版-*.zip
+
+# 设计过程中间文件
+*.miora
