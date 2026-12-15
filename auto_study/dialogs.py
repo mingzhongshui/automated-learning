@@ -107,7 +107,15 @@ SESSION_EXPIRED_HINTS = ("您已退出登录", "请重新登录", "登录已过�
 
 
 class SessionExpiredError(RuntimeError):
-    """学习途中登录态失效（弹窗或跳登录页），需要重新登录后继续。"""
+    """学习途中登录态失效 / 弹窗刷新后页面异常。
+
+    need_login=True 表示确实掉登录（跳了 /login），需要走自动重新登录；
+    need_login=False 表示点击确定后页面刷新异常（空白/超时），交课程层回课程页刷新重试。
+    """
+
+    def __init__(self, msg: str = "", need_login: bool = False):
+        super().__init__(msg)
+        self.need_login = need_login
 
 
 def has_session_expired_dialog(page: Page) -> bool:
@@ -120,21 +128,46 @@ def has_session_expired_dialog(page: Page) -> bool:
 
 
 def dismiss_session_expired_dialog(page: Page) -> bool:
-    """关闭登录失效弹窗（点"确定"）。返回是否点到按钮。"""
+    """关闭登录失效弹窗（点"确定"）。
+
+    实测 DOM（layui 弹窗）：
+      <div class="layui-layer layui-layer-dialog">
+        <div class="layui-layer-title">提示</div>
+        <div class="layui-layer-content">您已退出登录，请重新登录。</div>
+        <div class="layui-layer-btn"><a class="layui-layer-btn0">确定</a></div>
+      </div>
+    按钮是 <a class="layui-layer-btn0">确定</a>（不是 <button>），优先按 class 找；
+    用 JS 点击：点完页面很可能立刻自动刷新，普通 click() 等待会被导航打断。
+    """
     for frame in iter_frames(page):
         hit = any(_find_visible_text(frame, h) is not None for h in SESSION_EXPIRED_HINTS)
         if not hit:
             continue
+        candidates: list[tuple[str, Locator]] = []
+        try:
+            l0 = frame.locator(".layui-layer-btn0")
+            for i in range(min(l0.count(), 5)):
+                if l0.nth(i).is_visible():
+                    candidates.append(("layui-layer-btn0", l0.nth(i)))
+        except Exception:
+            pass
         for txt in ("确定", "我知道了", "关闭"):
             btn = _find_visible_button(frame, txt)
             if btn is not None:
+                candidates.append((txt, btn))
+        for label, btn in candidates:
+            try:
+                btn.evaluate("e => e.click()")
+                logger.info("已点登录失效弹窗【%s】", label)
+                return True
+            except Exception as e:
                 try:
-                    btn.click(timeout=5000)
-                    logger.info("已关闭登录失效弹窗（点击【%s】）", txt)
-                    time.sleep(1)
+                    btn.click(timeout=3000)
+                    logger.info("已点登录失效弹窗【%s】", label)
                     return True
-                except Exception as e:
-                    logger.debug("关闭登录失效弹窗失败(%s): %s", txt, e)
+                except Exception as e2:
+                    logger.debug("点弹窗按钮失败(%s): %s / %s", label, e, e2)
         logger.warning("登录失效弹窗出现但未找到确定按钮")
         return False
+    return False
     return False

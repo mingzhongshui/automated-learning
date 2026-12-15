@@ -65,17 +65,31 @@ class VideoLearner:
                 self.humanizer.maybe_scroll(page)
 
             # 0) 最高优先：登录态失效弹窗（"您已退出登录，请重新登录"）
-            #    它会暂停视频，且打卡/多课程检测都认不出它 → 不处理会一直卡住
+            #    处理：点确定 → 页面自动刷新 → 定位未 100% 的片段播放（默认会从第一个播）
+            #    刷新后空白/异常 → 交课程层回课程页刷新重试；跳 /login → 走重新登录
             if has_session_expired_dialog(page):
-                dismiss_session_expired_dialog(page)
-                raise SessionExpiredError("检测到登录态失效弹窗：您已退出登录，请重新登录")
+                res = self._recover_after_session_dialog(page, skip=done_items)
+                if res == "all_done":
+                    logger.info("刷新后本课程右侧片段已全部 100%，结束本课程")
+                    return True
+                if res == "need_relogin":
+                    raise SessionExpiredError("点击确定后跳转到登录页，需要重新登录", need_login=True)
+                if res != "ok":
+                    raise SessionExpiredError("点击确定后页面空白/异常（可能是网络波动）")
+                # 恢复成功：已切到未完成片段，重置基准继续监控
+                last_progress = -1.0
+                last_cur = -1.0
+                current_video_key = None
+                stuck_since = time.time()
+                time.sleep(1)
+                continue
             #    以及整个页面被踢到登录页（没有弹窗直接跳转的情况）
             try:
                 url_now = page.url or ""
             except Exception:
                 url_now = ""
             if "/login" in url_now.lower():
-                raise SessionExpiredError("课程页被重定向到登录页，登录态已失效")
+                raise SessionExpiredError("课程页被重定向到登录页，登录态已失效", need_login=True)
 
             # 0b) 其次：多课程保护弹窗（会导致视频被暂停）
             if has_multi_course_dialog(page):
@@ -216,15 +230,100 @@ class VideoLearner:
 
         return True
 
+    def _recover_after_session_dialog(self, page: Page, skip: set[str] | None = None,
+                                      timeout: float = 20, reload_wait: float = 8) -> str:
+        """处理"您已退出登录，请重新登录"弹窗：点确定 → 等自动刷新 → 定位未 100% 片段。
+
+        页面点确定后会自动刷新并默认从第一个片段播（哪怕它 100%）；
+        这里刷新完成后主动切到第一个未完成（<100%）的片段。
+
+        返回：
+          "ok"           刷新成功，已切到未完成片段在播
+          "all_done"     刷新后列表已全部 100%
+          "need_relogin" 刷新后跳到 /login（真掉登录）
+          "fail"         刷新后页面空白/异常（超时没有视频列表）
+        """
+        skip = skip or set()
+        # 打标记：刷新后新文档没有这个标记 → 用来确认"确实刷新过了"
+        marker = None
+        try:
+            marker = page.evaluate("() => (window.__dakaReloadMarker = Math.random())")
+        except Exception:
+            pass
+
+        if not dismiss_session_expired_dialog(page):
+            logger.warning("未点到「确定」（弹窗可能已自己消失），继续等页面状态")
+
+        # 等页面自动刷新生效（旧文档被替换：标记消失，或 evaluate 因上下文销毁报错）
+        if marker is not None:
+            deadline = time.time() + reload_wait
+            refreshed = False
+            while time.time() < deadline:
+                try:
+                    cur = page.evaluate("() => window.__dakaReloadMarker")
+                except Exception:
+                    refreshed = True  # 上下文销毁 = 正在导航/刷新
+                    break
+                if cur != marker:
+                    refreshed = True
+                    break
+                try:
+                    page.wait_for_timeout(200)
+                except Exception:
+                    time.sleep(0.2)
+            if refreshed:
+                logger.info("已点【确定】，页面已自动刷新")
+                try:
+                    page.wait_for_load_state("domcontentloaded", timeout=15000)
+                except Exception:
+                    pass
+            else:
+                logger.info("点确定后页面未触发刷新（继续按当前页面处理）")
+
+        # 等右侧片段列表重新出现（刷新渲染 / 网络慢）
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                if page.is_closed():
+                    logger.warning("刷新后页面被关闭")
+                    return "fail"
+                url = page.url or ""
+            except Exception:
+                return "fail"
+            if "/login" in url.lower():
+                return "need_relogin"
+            vids = self._video_list(page)
+            if vids:
+                break
+            try:
+                page.wait_for_timeout(500)
+            except Exception:
+                time.sleep(0.5)
+        else:
+            logger.warning("点确定后 %.0f 秒内未出现视频列表（页面空白/异常）", timeout)
+            return "fail"
+
+        time.sleep(1.5)  # 等列表渲染稳定
+        if self._all_done(page):
+            return "all_done"
+        # 刷新后默认从第一个片段播（哪怕它 100%）→ 切到第一个未完成的片段
+        if self.first_unfinished(page, skip=skip):
+            logger.info("刷新后已切到未完成片段继续播放")
+            return "ok"
+        logger.warning("刷新后视频列表存在但无法定位未完成片段")
+        return "fail"
+
     def _wait_for_video(self, page: Page, seconds: int) -> bool:
         deadline = time.time() + seconds
         while time.time() < deadline:
             if active_video(page) is not None:
                 return True
-            # 登录态失效弹窗：视频会被暂停/消失，抛给上层重新登录
+            # 登录态失效弹窗：点确定→刷新；能恢复就继续等，不能则抛出
             if has_session_expired_dialog(page):
-                dismiss_session_expired_dialog(page)
-                raise SessionExpiredError("等待视频时检测到登录态失效弹窗")
+                res = self._recover_after_session_dialog(page)
+                if res in ("ok", "all_done"):
+                    continue
+                raise SessionExpiredError("等待视频时弹窗刷新失败", need_login=(res == "need_relogin"))
             # 等待期间也要处理干扰弹窗，避免被挡住而超时
             if has_multi_course_dialog(page):
                 handle_multi_course_dialog(page)
@@ -274,8 +373,10 @@ class VideoLearner:
                 return False
 
             if has_session_expired_dialog(page):
-                dismiss_session_expired_dialog(page)
-                raise SessionExpiredError("等待自动切换时检测到登录态失效弹窗")
+                res = self._recover_after_session_dialog(page)
+                if res in ("ok", "all_done"):
+                    continue
+                raise SessionExpiredError("等待自动切换时弹窗刷新失败", need_login=(res == "need_relogin"))
             if has_multi_course_dialog(page):
                 handle_multi_course_dialog(page)
                 time.sleep(2)
@@ -396,10 +497,12 @@ class VideoLearner:
         """
         deadline = time.time() + timeout
         while time.time() < deadline:
-            # 登录态失效弹窗：课程页已被登出，等待列表必然超时 → 抛给上层重新登录
+            # 登录态失效弹窗：点确定→刷新；能恢复就继续等列表，不行则抛出
             if has_session_expired_dialog(page):
-                dismiss_session_expired_dialog(page)
-                raise SessionExpiredError("打开课程时检测到登录态失效弹窗")
+                res = self._recover_after_session_dialog(page)
+                if res in ("ok", "all_done"):
+                    continue
+                raise SessionExpiredError("打开课程时弹窗刷新失败", need_login=(res == "need_relogin"))
             # 多课程弹窗可能挡住列表，先处理
             if has_multi_course_dialog(page):
                 handle_multi_course_dialog(page)

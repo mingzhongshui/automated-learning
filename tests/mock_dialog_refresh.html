@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>视频页：登录失效弹窗刷新模拟</title></head>
+<body>
+<div class="layui-layer layui-layer-dialog" id="dlg">
+  <div class="layui-layer-title">提示</div>
+  <div class="layui-layer-content">您已退出登录，请重新登录。</div>
+  <div class="layui-layer-btn"><a class="layui-layer-btn0" href="javascript:;">确定</a></div>
+</div>
+<div id="list">
+  <div class="videorevision-catalogue-single on">
+    <span class="videorevision-catalogue-single-name">第1节</span> <span class="pct">100%</span>
+  </div>
+  <div class="videorevision-catalogue-single">
+    <span class="videorevision-catalogue-single-name">第2节</span> <span class="pct">50%</span>
+  </div>
+</div>
+<script>
+  // 刷新回来后：弹窗消失（模拟"点确定后页面刷新又可学习"），但仍默认播第 1 个（100%）
+  if (sessionStorage.getItem('__recovered') === '1') {
+    document.getElementById('dlg').style.display = 'none';
+  }
+  document.querySelector('a.layui-layer-btn0').addEventListener('click', function () {
+    sessionStorage.setItem('__recovered', '1');
+    location.reload();
+  });
+  var items = document.querySelectorAll('.videorevision-catalogue-single');
+  items.forEach(function (it) {
+    it.addEventListener('click', function () {
+      items.forEach(function (x) { x.classList.remove('on'); });
+      it.classList.add('on');
+    });
+  });
+</script>
+</body>
+</html>

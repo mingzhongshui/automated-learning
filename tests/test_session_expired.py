@@ -64,7 +64,7 @@ class FakeLearner:
     def learn_all_in_course(self, page, course_name=""):
         self.attempts[course_name] = self.attempts.get(course_name, 0) + 1
         if course_name == "课程B-人工智能" and self.attempts[course_name] == 1:
-            raise SessionExpiredError("模拟：学习途中弹出 您已退出登录")
+            raise SessionExpiredError("模拟：弹窗后跳转登录页，需要重新登录", need_login=True)
         self.success.append(course_name)
         page.evaluate("(n) => window.__markDone(n)", course_name)
         return True

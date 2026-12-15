@@ -155,11 +155,15 @@ class CourseRunner:
                 try:
                     self.learner.learn_all_in_course(learn_page, course_name=name)
                 except SessionExpiredError as e:
-                    # 学习途中弹出"您已退出登录，请重新登录"→ 重新登录后重试这门课
-                    logger.warning("学习途中登录态失效：%s，重新登录后继续", e)
-                    new_page = self._relogin_and_resume(page)
+                    # 视频页弹窗后刷新空白/异常 → 回课程页刷新重试（最多 3 次，间隔 5 秒）
+                    # 真掉登录（跳 /login）→ 走自动重新登录
+                    logger.warning("学习途中登录态失效/页面异常：%s", e)
+                    if getattr(e, "need_login", False):
+                        new_page = self._relogin_and_resume(page)
+                    else:
+                        new_page = self._recover_course_page(page)
                     if new_page is None:
-                        logger.error("重新登录未完成，停止学习")
+                        logger.error("页面恢复失败，退出程序")
                         return
                     page = new_page
                     visited.discard(vkey)  # 允许重试这门未学完的课
@@ -187,12 +191,22 @@ class CourseRunner:
     # ---------- 登录态失效恢复 ----------
 
     def _handle_session_expired(self, page: Page, tab_title: str = "") -> Page | None:
-        """关闭登录失效弹窗 → 重新登录并回课程列表 → 切回原分类。
+        """课程列表页出现登录失效弹窗：点确定 → 等刷新。
 
-        返回可用的课程列表页；None 表示重新登录未完成。
+        刷新后列表恢复就用它；跳 /login 则走自动重新登录；否则回课程页刷新重试。
+        返回可用的课程列表页；None 表示恢复失败（上层停止）。
         """
         dismiss_session_expired_dialog(page)
-        new_page = self._relogin_and_resume(page)
+        try:
+            page.wait_for_timeout(1500)  # 给页面自动刷新留时间
+        except Exception:
+            time.sleep(1.5)
+        if "/login" in (page.url or "").lower():
+            new_page = self._relogin_and_resume(page)
+        elif self._wait_course_list_ready(page, timeout=10):
+            new_page = page
+        else:
+            new_page = self._recover_course_page(page)
         if new_page is None:
             return None
         if tab_title:
@@ -216,6 +230,33 @@ class CourseRunner:
             except Exception as e:
                 logger.warning("重新登录第 %d 次失败: %s", attempt, e)
                 time.sleep(3)
+        return None
+
+    def _recover_course_page(self, page: Page, attempts: int = 3,
+                             ready_timeout: int = 15, retry_gap: int = 5) -> Page | None:
+        """视频页刷新后空白/异常：回到课程列表页刷新重试。
+
+        规则：回课程页 → 刷新 → 若仍空白/异常 → 隔 5 秒再刷；最多 3 次。
+        3 次都失败 → 记日志说明原因并返回 None（上层退出程序）。
+        """
+        for attempt in range(1, attempts + 1):
+            logger.warning("回到课程列表页刷新（第 %d/%d 次）…", attempt, attempts)
+            try:
+                page.goto(self.cfg.entry_url, wait_until="domcontentloaded", timeout=30000)
+            except Exception as e:
+                logger.warning("打开课程页失败（第 %d/%d 次）: %s",
+                               attempt, attempts, str(e).splitlines()[0][:140])
+            else:
+                time.sleep(2)
+                if self._wait_course_list_ready(page, timeout=ready_timeout):
+                    logger.info("课程列表页已恢复正常（第 %d/%d 次尝试）", attempt, attempts)
+                    return page
+                logger.warning("课程页刷新后仍空白/异常（第 %d/%d 次）", attempt, attempts)
+            if attempt < attempts:
+                time.sleep(retry_gap)
+        logger.error(
+            "连续 %d 次刷新课程页仍空白/异常（可能是网络不稳定或平台异常），退出程序", attempts
+        )
         return None
 
     # ---------- 课程分类标签（人工智能课 / 其他通识课 / 专业课 / 研修总结 ...） ----------
