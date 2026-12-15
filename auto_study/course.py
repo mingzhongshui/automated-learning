@@ -21,6 +21,7 @@ from .locator import active_video, iter_frames
 from .logger import logger
 from .navigate import LoginTimeoutError, Navigator
 from .status import update_status
+from .uilog import ui_log
 from .video import VideoLearner
 
 
@@ -136,6 +137,7 @@ class CourseRunner:
                         continue
                     if self._is_done(card):
                         logger.info("跳过已完成课程: %s", name or key[:30])
+                        ui_log(f"跳过已完成课程：{name or key[:30]}")
                         visited.add(vkey)
                         continue
                     next_course = (card, vkey, name)
@@ -143,6 +145,7 @@ class CourseRunner:
 
                 if next_course is None:
                     logger.info("分类「%s」课程已全部处理完毕", tab_title or "默认")
+                    ui_log(f"分类「{tab_title or '默认'}」已完成")
                     for c in cats:
                         if c["name"] == tab_title:
                             c["status"] = "done"
@@ -153,6 +156,7 @@ class CourseRunner:
                 visited.add(vkey)
                 name = name or self._course_name(card, vkey[1])
                 logger.info("进入课程: %s", name)
+                ui_log(f"开始学习课程：{name}")
 
                 # 关键：进入新课程前关闭所有旧课程页
                 # 网站有"多门课程保护"：同时打开多门课会暂停学习

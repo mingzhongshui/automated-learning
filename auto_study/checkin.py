@@ -17,6 +17,7 @@ from .config import Config
 from .humanize import Humanizer
 from .locator import iter_frames
 from .logger import logger
+from .uilog import ui_log
 
 
 class CheckinHandler:
@@ -155,6 +156,7 @@ class CheckinHandler:
             btn = self._find_button(frame)
             if btn is not None and "继续" in self._button_text(btn):
                 logger.info("弹窗已显示'打卡成功'，按钮变为【继续学习】")
+                ui_log("已完成随堂打卡，继续学习")
                 return
             time.sleep(0.3)
         logger.debug("未捕获到按钮文字变化，继续后续处理")

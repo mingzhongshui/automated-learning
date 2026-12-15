@@ -22,6 +22,7 @@ DEFAULT_STATUS: dict[str, Any] = {
     "pct": 0,
     "remaining": "",
     "categories": [],          # [{name, status}] status: done / learning / pending
+    "session_courses": [],     # [{name, category, seconds, done}] 本次运行学习过的课程与累计时长
     "login_deadline": 0,       # unix 秒；waiting_login 时用于倒计时
     "updated_at": 0,
 }
@@ -97,3 +98,26 @@ _default_store = StatusStore()
 def update_status(**fields: Any) -> None:
     """全局状态埋点（未启用 DAKA_STATUS_FILE 时无任何副作用）。"""
     _default_store.update(**fields)
+
+
+def record_course_time(name: str, category: str, delta_seconds: int, done: bool = False) -> None:
+    """累加某门课在本次运行中的学习时长（秒）；GUI 用它显示课程清单与累计学时。"""
+    store = _default_store
+    if store._target() is None:
+        return
+    data = store.read()
+    items = list(data.get("session_courses") or [])
+    hit = None
+    for it in items:
+        if it.get("name") == name:
+            hit = it
+            break
+    if hit is None:
+        hit = {"name": name, "category": category or "", "seconds": 0, "done": False}
+        items.append(hit)
+    if category:
+        hit["category"] = category
+    hit["seconds"] = int(hit.get("seconds") or 0) + int(delta_seconds)
+    if done:
+        hit["done"] = True
+    store.update(session_courses=items)

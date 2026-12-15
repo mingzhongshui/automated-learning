@@ -11,6 +11,8 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 import webview
 
 from auto_study.config import Config, PROJECT_ROOT
@@ -18,8 +20,18 @@ from auto_study.logger import logger
 from auto_study.status import DEFAULT_STATUS, StatusStore
 
 STATUS_FILE = PROJECT_ROOT / "state" / "status.json"
-LOG_FILE = PROJECT_ROOT / "logs" / "study.log"
+LOG_FILE = PROJECT_ROOT / "logs" / "study.log"      # 开发者完整日志
+UI_LOG_FILE = PROJECT_ROOT / "logs" / "ui.log"      # 普通用户人话日志
 HTML_FILE = PROJECT_ROOT / "gui" / "index.html"
+
+# 日志模式：user（默认，人话）/ all（开发者，完整）
+try:
+    _cfg = Config.load(str(PROJECT_ROOT / "config.yaml"))
+    _log_mode = str(getattr(getattr(_cfg, "gui", None), "log_mode", "user")).lower()
+except Exception:
+    _log_mode = "user"
+if _log_mode not in ("user", "all"):
+    _log_mode = "user"
 LOCK_HOST = "127.0.0.1"
 LOCK_PORT = 47621
 
@@ -90,31 +102,139 @@ class Api:
         return data
 
     def get_logs(self, offset: int) -> dict[str, Any]:
-        """首次（offset=0）只返回最近 40 行，避免把整个历史日志灌进界面。"""
+        """按日志模式读取：user=人话日志；all=完整开发日志。首次只读最近 40 行。"""
         try:
             offset = max(0, int(offset))
         except Exception:
             offset = 0
+        path = UI_LOG_FILE if _log_mode == "user" else LOG_FILE
         try:
-            if not LOG_FILE.exists():
+            if not path.exists():
                 return {"text": "", "offset": 0}
-            with LOG_FILE.open("rb") as f:
-                raw = f.read()
+            raw = path.read_bytes()
             size = len(raw)
             if offset == 0 or offset > size:
-                lines = raw.splitlines(keepends=True)
-                tail = b"".join(lines[-40:])
+                tail = b"".join(raw.splitlines(keepends=True)[-40:])
                 return {"text": tail.decode("utf-8", errors="replace"), "offset": size}
             return {"text": raw[offset:].decode("utf-8", errors="replace"), "offset": size}
         except Exception:
             return {"text": "", "offset": offset}
+
+    def get_log_mode(self) -> str:
+        return _log_mode
+
+    def set_log_mode(self, mode: str) -> str:
+        global _log_mode
+        if str(mode).lower() in ("user", "all"):
+            _log_mode = str(mode).lower()
+        return _log_mode
+
+    # ---------- 设置面板：用户可改的项 ----------
+    def get_settings(self) -> dict[str, Any]:
+        """读取可配置项目（常用 + 高级 URL），返回扁平 dict 供界面显示。"""
+        try:
+            cfg = Config.load(str(PROJECT_ROOT / "config.yaml"))
+            data = yaml.safe_load((PROJECT_ROOT / "config.yaml").read_text(encoding="utf-8")) or {}
+            gui = data.get("gui") or {}
+            return {
+                "active_hours": [{"start": h.start, "end": h.end} for h in cfg.active_hours],
+                "video_timeout_min": cfg.video_timeout_min,
+                "login_timeout_sec": cfg.login_timeout_sec,
+                "browser_channel": cfg.browser.channel or "msedge",
+                "log_mode": str(gui.get("log_mode", "user")),
+                # 高级
+                "entry_url": cfg.entry_url,
+                "login_url": cfg.login_url,
+                "home_url": cfg.home_url,
+            }
+        except Exception as e:
+            logger.warning("读取设置失败: %s", e)
+            return {}
+
+    def save_settings(self, settings: dict[str, Any]) -> dict[str, Any]:
+        """保存用户设置到 config.yaml（保留未知字段与注释风格：整篇 YAML 重写）。"""
+        global _log_mode
+        try:
+            path = PROJECT_ROOT / "config.yaml"
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            hours = settings.get("active_hours")
+            if isinstance(hours, list):
+                clean = []
+                for h in hours:
+                    if isinstance(h, dict) and h.get("start") and h.get("end"):
+                        clean.append({"start": str(h["start"]), "end": str(h["end"])})
+                data["active_hours"] = clean
+            for key, cast in (("video_timeout_min", int), ("login_timeout_sec", int)):
+                if key in settings:
+                    try:
+                        data[key] = max(1, cast(settings[key]))
+                    except Exception:
+                        pass
+            if "browser_channel" in settings:
+                data.setdefault("browser", {})["channel"] = str(settings["browser_channel"] or "msedge")
+            if "log_mode" in settings:
+                mode = str(settings["log_mode"]).lower()
+                if mode in ("user", "all"):
+                    data.setdefault("gui", {})["log_mode"] = mode
+                    _log_mode = mode
+            # 高级 URL：只在用户提供非空值时更新
+            for key in ("entry_url", "login_url", "home_url"):
+                v = settings.get(key)
+                if isinstance(v, str) and v.strip().startswith("http"):
+                    data[key] = v.strip()
+            # 保留注释的增量写：只替换顶层简单标量 / 已知段落，不整篇重写
+            import json
+            def scalar(v):
+                return json.dumps(v, ensure_ascii=False)  # YAML 兼容：字符串带引号，数字不加
+            lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+            out, i = [], 0
+            scalar_keys = {"video_timeout_min", "login_timeout_sec", "entry_url", "login_url", "home_url"}
+            block_keys = {"active_hours": data.get("active_hours"), "browser": {"channel": (data.get("browser") or {}).get("channel")}, "gui": {"log_mode": (data.get("gui") or {}).get("log_mode")}}
+            while i < len(lines):
+                line = lines[i]
+                stripped = line.strip()
+                key = stripped.split(":", 1)[0].strip() if ":" in stripped else ""
+                if key in scalar_keys and not stripped.startswith("#"):
+                    out.append(f"{key}: {scalar(data[key])}\n")
+                    i += 1
+                    continue
+                if key in block_keys and not stripped.startswith("#") and line and not line[0].isspace():
+                    # 跳过整个原有块（直到下一个顶层 key）
+                    block = block_keys[key]
+                    if key == "active_hours":
+                        if block:
+                            out.append("active_hours:\n")
+                            for h in block:
+                                out.append(f'  - {{start: "{h["start"]}", end: "{h["end"]}"}}\n')
+                        else:
+                            out.append("active_hours: []\n")
+                    else:
+                        out.append(f"{key}:\n")
+                        for k, v in block.items():
+                            out.append(f"  {k}: {scalar(v)}\n")
+                    i += 1
+                    while i < len(lines) and lines[i].strip() and (lines[i][0].isspace()):
+                        i += 1
+                    continue
+                out.append(line)
+                i += 1
+            import tempfile
+            fd, tmp = tempfile.mkstemp(prefix=".cfg-", suffix=".yaml", dir=str(path.parent))
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.writelines(out)
+            os.replace(tmp, path)
+            logger.info("设置已保存: %s", path)
+            return {"ok": True, "message": "设置已保存，部分选项下次启动生效"}
+        except Exception as e:
+            logger.exception("保存设置失败")
+            return {"ok": False, "message": f"保存失败：{e}"}
 
     def stop(self) -> None:
         stop_worker()
 
     def open_login(self) -> None:
         try:
-            cfg = Config.load("config.yaml")
+            cfg = Config.load(str(PROJECT_ROOT / "config.yaml"))
             webbrowser.open(cfg.login_url or cfg.entry_url)
         except Exception:
             pass

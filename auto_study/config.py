@@ -58,6 +58,11 @@ class Selectors:
 
 
 @dataclass
+class GuiConfig:
+    log_mode: str = "user"   # user=人话日志；all=开发者完整日志（INFO/WARNING/ERROR/DEBUG）
+
+
+@dataclass
 class Config:
     entry_url: str = ""
     login_url: str = ""
@@ -72,6 +77,7 @@ class Config:
     stealth: StealthConfig = field(default_factory=StealthConfig)
     active_hours: list[ActiveHours] = field(default_factory=list)
     selectors: Selectors = field(default_factory=Selectors)
+    gui: GuiConfig = field(default_factory=GuiConfig)
 
     @property
     def state_path(self) -> Path:
@@ -91,6 +97,7 @@ class Config:
         browser_raw = raw.get("browser", {}) or {}
         sel_raw = raw.get("selectors", {}) or {}
         stealth_raw = raw.get("stealth", {}) or {}
+        gui_raw = raw.get("gui", {}) or {}
         hours_raw = raw.get("active_hours", []) or []
 
         cfg = cls(
@@ -128,6 +135,7 @@ class Config:
                 for h in hours_raw
                 if isinstance(h, dict)
             ],
+            gui=GuiConfig(log_mode=str(gui_raw.get("log_mode", "user") or "user")),
             selectors=Selectors(
                 study_button=sel_raw.get("study_button", "学习"),
                 study_button_css=sel_raw.get("study_button_css", "a.btn.study-btn"),

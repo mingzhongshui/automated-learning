@@ -6,7 +6,7 @@
 <style>
   :root { --ok:#16a34a; --warn:#d97706; --err:#dc2626; --info:#2563eb; --line:#e5e7eb; --muted:#6b7280; --bg:#f8fafc; --card:#fff; }
   * { box-sizing: border-box; }
-  body { font-family: "Microsoft YaHei", "Segoe UI", sans-serif; margin:0; padding:14px; background:var(--bg); color:#111827; font-size:13px; }
+  body { font-family:"Microsoft YaHei","Segoe UI",sans-serif; margin:0; padding:14px; background:var(--bg); color:#111827; font-size:13px; }
   .top { display:flex; align-items:center; gap:10px; padding:10px 14px; background:var(--card); border:1px solid var(--line); border-radius:10px; }
   .logo { width:12px;height:12px;border-radius:3px;background:var(--info); }
   .title { font-size:14px;font-weight:600; }
@@ -14,21 +14,32 @@
   .badge { display:inline-flex;align-items:center;gap:6px;font-size:12px; }
   .dot { width:8px;height:8px;border-radius:50%;background:var(--muted); }
   .state-learning .dot { background:var(--ok); } .state-learning { color:var(--ok); }
-  .state-waiting_login .dot, .state-checking .dot { background:var(--warn); } .state-waiting_login, .state-checking { color:var(--warn); }
+  .state-waiting_login .dot, .state-checking .dot, .state-waiting .dot { background:var(--warn); }
+  .state-waiting_login, .state-checking, .state-waiting { color:var(--warn); }
   .state-error .dot { background:var(--err); } .state-error { color:var(--err); }
   .state-done .dot { background:var(--info); } .state-done { color:var(--info); }
   .clock { font-size:12px;color:var(--muted); }
   .main { margin-top:12px; display:flex; flex-direction:column; gap:12px; }
   .card { background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px; }
-  .course-name { font-size:13px;font-weight:600;margin-bottom:8px; }
-  .bar { height:8px;border-radius:4px;background:#e8edf3;overflow:hidden; }
+  .card h3 { margin:0 0 8px 0; font-size:13px; font-weight:600; }
+  .course-list { display:flex;flex-direction:column;gap:6px;max-height:150px;overflow:auto; }
+  .course-row { display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:#f8fafc;font-size:12px; }
+  .course-row .nm { flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+  .course-row .dur { color:var(--muted); }
+  .course-row .tag { padding:2px 6px;border-radius:4px;background:#dbeafe;color:var(--info); }
+  .course-row .tag.done { background:#dcfce7;color:var(--ok); }
+  .summary { margin-top:8px;font-size:12px;color:var(--muted); }
+  .summary b { color:var(--info); }
+  .bar { height:8px;border-radius:4px;background:#e8edf3;overflow:hidden;margin-top:6px; }
   .bar > i { display:block;height:100%;background:var(--ok);width:0; }
-  .meta { display:flex;justify-content:space-between;margin-top:6px;font-size:12px;color:var(--muted); }
-  .cats { display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;font-size:12px; }
+  .now { font-size:12px;color:var(--muted);margin-top:8px; }
+  .cats { display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;font-size:12px; }
   .cat { padding:3px 8px;border-radius:6px;background:#f1f5f9;color:var(--muted); }
   .cat.done { background:#dcfce7;color:var(--ok); } .cat.learning { background:#dbeafe;color:var(--info); }
-  .log-title { font-size:12px;color:var(--muted);margin-bottom:6px; }
-  .logs { font-family:Consolas,Menlo,monospace;font-size:12px;line-height:1.9;color:#4b5563;white-space:pre-wrap; }
+  .log-title { display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-bottom:6px; }
+  .mode-btn { font-size:11px;padding:2px 8px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--muted);cursor:pointer; }
+  .mode-btn.on { background:var(--info);border-color:var(--info);color:#fff; }
+  .logs { font-family:Consolas,Menlo,monospace;font-size:12px;line-height:1.9;color:#4b5563;white-space:pre-wrap;max-height:340px;overflow:auto; }
   .footer { display:flex;align-items:center;gap:10px; }
   .footer .hint { flex:1;font-size:12px;color:var(--muted); }
   button { font-family:inherit;font-size:13px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:#fff;color:#374151;cursor:pointer; }
@@ -47,13 +58,17 @@
   <span class="spacer"></span>
   <span id="badge" class="badge state-checking"><span class="dot"></span><span id="stateText">正在检查登录态</span></span>
   <span id="clock" class="clock"></span>
+  <button id="btnSettings" style="padding:4px 10px;font-size:12px;">设置</button>
 </div>
 
 <div class="main">
+  <!-- 区域2：本次运行的课程清单 -->
   <div id="studyCard" class="card hide">
-    <div id="courseName" class="course-name">正在学习</div>
+    <h3>本次运行的学习记录</h3>
+    <div id="courseList" class="course-list"><div class="course-row"><span class="nm">等待学习开始…</span></div></div>
+    <div id="nowStudy" class="now"></div>
     <div class="bar"><i id="barFill"></i></div>
-    <div class="meta"><span id="segText">第 1 段 / 共 6 段</span><span id="remaining">剩余 —</span></div>
+    <div class="summary">本次累计学时：<b id="totalTime">0 分钟</b> · 已完成 <b id="doneCount">0</b> 门课程</div>
     <div id="cats" class="cats"></div>
   </div>
 
@@ -69,8 +84,13 @@
     </div>
   </div>
 
+  <!-- 区域3：实时日志（最新在上） -->
   <div class="card">
-    <div class="log-title">实时日志</div>
+    <div class="log-title">
+      <span>实时日志</span><span class="spacer"></span>
+      <button id="btnUser" class="mode-btn on">用户模式</button>
+      <button id="btnDev" class="mode-btn">开发者模式</button>
+    </div>
     <div id="logs" class="logs"></div>
   </div>
 
@@ -80,14 +100,41 @@
   </div>
 </div>
 
+<!-- 设置面板 -->
+<div id="settingsMask" class="hide" style="position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:50;">
+  <div style="background:#fff;border-radius:12px;width:560px;max-height:88vh;overflow:auto;padding:18px 20px;box-shadow:0 12px 40px rgba(0,0,0,.2);">
+    <div style="display:flex;align-items:center;"><h3 style="margin:0;font-size:15px;">设置</h3><span class="spacer"></span><button id="btnCloseSettings" style="padding:3px 9px;font-size:12px;">关闭</button></div>
+    <div id="settingsBody" style="margin-top:14px;font-size:13px;"></div>
+    <div style="display:flex;gap:8px;margin-top:14px;align-items:center;">
+      <button id="btnSaveSettings" class="primary">保存设置</button>
+      <span id="settingsMsg" style="font-size:12px;color:var(--muted);"></span>
+    </div>
+  </div>
+</div>
+
 <script>
   const LOG_STATE = { checking:'正在检查登录态', waiting:'休眠等待中', learning:'学习中', waiting_login:'等待登录', done:'已完成', error:'出错了' };
-  let logOffset = 0;
-  let apiReady = false;
+  let logOffset = 0, apiReady = false, logMode = 'user', lastLogText = '';
   const $ = id => document.getElementById(id);
 
-  function boot() { apiReady = true; tick(); }
-  // pywebview.api 是页面加载后异步注入的：必须等 pywebviewready 事件再调用
+  function fmtDur(sec) {
+    sec = Number(sec) || 0;
+    const m = Math.floor(sec / 60), s = sec % 60;
+    return m >= 60 ? `${Math.floor(m/60)}小时${m%60}分` : `${m}分${s}秒`;
+  }
+  function esc(x) { const d=document.createElement('div'); d.textContent=x||''; return d.innerHTML; }
+
+  function boot() {
+    apiReady = true;
+    pywebview.api.get_log_mode().then(m => { logMode = m; updateModeButtons(); resetLogs(); });
+    tick();
+  }
+  function updateModeButtons() {
+    $('btnUser').classList.toggle('on', logMode==='user');
+    $('btnDev').classList.toggle('on', logMode==='all');
+  }
+  function resetLogs() { logOffset = 0; lastLogText = ''; $('logs').textContent = ''; }
+
   if (window.pywebview && window.pywebview.api) boot();
   else window.addEventListener('pywebviewready', boot);
 
@@ -98,32 +145,135 @@
       $('badge').className = 'badge state-' + s.state;
       $('stateText').textContent = LOG_STATE[s.state] || s.state;
       $('clock').textContent = new Date().toLocaleTimeString('zh-CN', {hour12:false});
-      $('studyCard').classList.toggle('hide', s.state === 'waiting_login' || s.state === 'waiting');
+      const hideStudy = s.state === 'waiting_login' || s.state === 'waiting';
+      $('studyCard').classList.toggle('hide', hideStudy);
       $('loginCard').classList.toggle('hide', s.state !== 'waiting_login');
-      if (s.state === 'waiting') {
-        $('courseName').textContent = s.message || '休眠等待中';
-      } else if (s.state === 'error') {
-        $('courseName').textContent = '启动失败：' + (s.message || '未知错误');
-        $('barFill').style.width = '0%';
-      } else if (s.state !== 'waiting_login') {
-        $('courseName').textContent = '正在学习：' + (s.course || '当前课程');
+
+      if (!hideStudy && s.state !== 'error') {
+        const list = s.session_courses || [];
+        if (list.length) {
+          $('courseList').innerHTML = list.map(c =>
+            `<div class="course-row"><span class="tag ${c.done?'done':''}">${c.done?'完成':'学习中'}</span>` +
+            `<span class="nm" title="${esc(c.name)}">${esc(c.name)}</span>` +
+            `<span class="dur">${fmtDur(c.seconds)}</span></div>`).join('');
+        } else if (s.course) {
+          $('courseList').innerHTML = `<div class="course-row"><span class="tag">学习中</span><span class="nm">${esc(s.course)}</span></div>`;
+        }
+        const total = list.reduce((a,c)=>a+(Number(c.seconds)||0), 0);
+        $('totalTime').textContent = fmtDur(total);
+        $('doneCount').textContent = String(list.filter(c=>c.done).length);
+        $('nowStudy').textContent = s.course ? ('当前：' + s.course) : '';
         $('barFill').style.width = (s.pct || 0) + '%';
-        $('segText').textContent = (s.segment || '准备中') + ' · ' + Math.round(s.pct || 0) + '%';
-        $('remaining').textContent = s.remaining ? ('剩余约 ' + s.remaining) : '剩余 —';
         $('cats').innerHTML = (s.categories || []).map(c =>
-          '<span class="cat ' + (c.status || '') + '">' + c.name + '</span>').join('');
-      } else if (s.login_deadline) {
+          `<span class="cat ${c.status||''}">${esc(c.name)}</span>`).join('');
+      } else if (s.state === 'waiting') {
+        $('nowStudy').textContent = s.message || '休眠等待中';
+      } else if (s.state === 'error') {
+        $('nowStudy').textContent = '启动失败：' + (s.message || '未知错误');
+        $('barFill').style.width = '0%';
+      }
+      if (s.state === 'waiting_login' && s.login_deadline) {
         const left = Math.max(0, Math.ceil(s.login_deadline - Date.now()/1000));
         $('countdown').textContent = '剩余等待 ' + String(Math.floor(left/60)).padStart(2,'0') + ':' + String(left%60).padStart(2,'0');
       }
+
       const log = await pywebview.api.get_logs(logOffset);
-      if (log.text) { $('logs').textContent += log.text; logOffset = log.offset; }
-      const box = $('logs'); box.scrollTop = box.scrollHeight;
+      if (log.text) {
+        logOffset = log.offset;
+        // 最新一行在最上：把新到的多行倒序插到顶部
+        const lines = log.text.split(/\r?\n/).filter(x => x.trim()).reverse();
+        for (const line of lines) {
+          const div = document.createElement('div');
+          div.textContent = line;
+          $('logs').insertBefore(div, $('logs').firstChild);
+        }
+        while ($('logs').childNodes.length > 200) $('logs').removeChild($('logs').lastChild);
+      }
     } catch (e) { $('stateText').textContent = '连接中…'; }
   }
+
+  async function setMode(m) {
+    logMode = await pywebview.api.set_log_mode(m);
+    updateModeButtons(); resetLogs(); tick();
+  }
+  $('btnUser').onclick = () => setMode('user');
+  $('btnDev').onclick = () => setMode('all');
   $('btnStop').onclick = () => window.pywebview.api.stop();
   $('btnRelogin').onclick = () => window.pywebview.api.open_login();
   $('btnCancel').onclick = () => window.pywebview.api.stop();
+
+  // ---------- 设置面板 ----------
+  async function openSettings() {
+    const s = await pywebview.api.get_settings();
+    if (!s || !s.active_hours) { $('settingsMsg').textContent = '读取设置失败'; return; }
+    const hourRows = s.active_hours.length
+      ? s.active_hours.map((h,i) => `<div class="hour-row" style="display:flex;gap:6px;margin-bottom:6px;">
+          <input type="time" value="${esc(h.start)}" data-h="start" style="flex:1;padding:5px;border:1px solid var(--line);border-radius:5px;">
+          <span style="align-self:center;color:var(--muted);">至</span>
+          <input type="time" value="${esc(h.end)}" data-h="end" style="flex:1;padding:5px;border:1px solid var(--line);border-radius:5px;">
+          <button class="del-hour" style="padding:3px 8px;font-size:11px;">删</button></div>`).join('')
+      : '<div style="color:var(--muted);margin-bottom:6px;">当前不限制时段</div>';
+    $('settingsBody').innerHTML = `
+      <div style="font-weight:600;margin-bottom:6px;">常用设置</div>
+      <div style="margin-bottom:10px;">
+        <div style="margin-bottom:4px;">学习时段（留空=不限制）</div>
+        <div id="hourRows">${hourRows}</div>
+        <button id="btnAddHour" style="padding:3px 9px;font-size:11px;">+ 添加时段</button>
+      </div>
+      <div style="display:flex;gap:10px;margin-bottom:10px;">
+        <label style="flex:1;">单段超时(分)<input id="setVideoTimeout" type="number" min="1" value="${s.video_timeout_min}" style="width:100%;padding:5px;margin-top:3px;border:1px solid var(--line);border-radius:5px;"></label>
+        <label style="flex:1;">登录等待(秒)<input id="setLoginTimeout" type="number" min="1" value="${s.login_timeout_sec}" style="width:100%;padding:5px;margin-top:3px;border:1px solid var(--line);border-radius:5px;"></label>
+      </div>
+      <div style="margin-bottom:12px;">浏览器
+        <select id="setChannel" style="width:100%;padding:5px;margin-top:3px;border:1px solid var(--line);border-radius:5px;">
+          <option value="msedge" ${s.browser_channel==='msedge'?'selected':''}>Microsoft Edge</option>
+          <option value="chrome" ${s.browser_channel==='chrome'?'selected':''}>Google Chrome</option>
+        </select>
+      </div>
+      <details style="margin-top:6px;">
+        <summary style="cursor:pointer;color:var(--muted);">高级：网址（仅在网址变化时修改）</summary>
+        <div style="margin-top:8px;">
+          <label style="display:block;margin-bottom:6px;">课程页 URL<input id="setEntryUrl" value="${esc(s.entry_url)}" style="width:100%;padding:5px;margin-top:3px;border:1px solid var(--line);border-radius:5px;font-size:11px;"></label>
+          <label style="display:block;margin-bottom:6px;">登录页 URL<input id="setLoginUrl" value="${esc(s.login_url)}" style="width:100%;padding:5px;margin-top:3px;border:1px solid var(--line);border-radius:5px;font-size:11px;"></label>
+          <label style="display:block;">首页 URL<input id="setHomeUrl" value="${esc(s.home_url)}" style="width:100%;padding:5px;margin-top:3px;border:1px solid var(--line);border-radius:5px;font-size:11px;"></label>
+        </div>
+      </details>`;
+    $('settingsMask').classList.remove('hide');
+    $('settingsMsg').textContent = '';
+    $('btnAddHour').onclick = () => {
+      const d = document.createElement('div');
+      d.className = 'hour-row'; d.style.cssText = 'display:flex;gap:6px;margin-bottom:6px;';
+      d.innerHTML = '<input type="time" value="08:00" data-h="start" style="flex:1;padding:5px;border:1px solid var(--line);border-radius:5px;">' +
+        '<span style="align-self:center;color:var(--muted);">至</span>' +
+        '<input type="time" value="12:00" data-h="end" style="flex:1;padding:5px;border:1px solid var(--line);border-radius:5px;">' +
+        '<button class="del-hour" style="padding:3px 8px;font-size:11px;">删</button>';
+      $('hourRows').appendChild(d); bindDel();
+    };
+    function bindDel() {
+      document.querySelectorAll('.del-hour').forEach(b => b.onclick = () => b.parentElement.remove());
+    }
+    bindDel();
+  }
+  $('btnSettings').onclick = openSettings;
+  $('btnCloseSettings').onclick = () => $('settingsMask').classList.add('hide');
+  $('btnSaveSettings').onclick = async () => {
+    const hours = Array.from(document.querySelectorAll('.hour-row')).map(r => ({
+      start: r.querySelector('[data-h="start"]').value,
+      end: r.querySelector('[data-h="end"]').value,
+    })).filter(h => h.start && h.end);
+    const payload = {
+      active_hours: hours,
+      video_timeout_min: Number($('setVideoTimeout').value) || 180,
+      login_timeout_sec: Number($('setLoginTimeout').value) || 300,
+      browser_channel: $('setChannel').value,
+      entry_url: $('setEntryUrl').value,
+      login_url: $('setLoginUrl').value,
+      home_url: $('setHomeUrl').value,
+    };
+    const r = await pywebview.api.save_settings(payload);
+    $('settingsMsg').textContent = r.message || '';
+    if (r.ok) { logMode = await pywebview.api.get_log_mode(); updateModeButtons(); }
+  };
   setInterval(tick, 1000);
 </script>
 </body>

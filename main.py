@@ -26,6 +26,7 @@ from auto_study.locator import iter_frames, active_video, video_state
 from auto_study.logger import logger
 from auto_study.navigate import Navigator
 from auto_study.status import update_status
+from auto_study.uilog import ui_log
 from auto_study.video import VideoLearner
 
 
@@ -42,7 +43,8 @@ def cmd_login(cfg: Config) -> None:
 
 def cmd_run(cfg: Config) -> None:
     logger.info("=== 学习模式 ===")
-    update_status(state="checking", message="正在检查登录态…", course="", segment="", pct=0)
+    ui_log("开始运行，正在检查登录状态…")
+    update_status(state="checking", message="正在检查登录态…", course="", segment="", pct=0, session_courses=[])
     humanizer = Humanizer(cfg)
     humanizer.wait_until_active()  # 时段限制：先等，不在时段内不启动浏览器（省资源）
     with BrowserSession(cfg) as s:
@@ -54,6 +56,7 @@ def cmd_run(cfg: Config) -> None:
         runner = CourseRunner(cfg, checkin, learner, humanizer, navigator)
         try:
             runner.run(s.page)
+            ui_log("本次运行结束，所有可学课程已处理完毕")
             update_status(state="done", message="全部任务已完成", course="", segment="", pct=100)
         except KeyboardInterrupt:
             logger.info("用户中断，正在保存现场")

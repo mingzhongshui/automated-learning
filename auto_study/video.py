@@ -17,7 +17,8 @@ from .dialogs import (
 from .humanize import Humanizer
 from .locator import active_video, click_text, iter_frames
 from .logger import logger
-from .status import update_status
+from .status import record_course_time, update_status
+from .uilog import ui_log
 
 
 class VideoLearner:
@@ -43,6 +44,7 @@ class VideoLearner:
                 return True
         last_progress = -1.0
         last_cur = -1.0
+        last_time_report = time.time()  # 本次课程时长累计的上次写入时间
         stuck_since = time.time()
         total_segments = 0
         current_video_key = None  # 当前视频标识，用于检测手动/自动切换
@@ -152,15 +154,22 @@ class VideoLearner:
             cur, dur = v["currentTime"], v["duration"]
             if dur > 0:
                 pct = cur / dur * 100
+                seg_title = self._item_key(page).split(":", 1)[-1]
                 if int(pct) // 10 != int(last_progress) // 10:
                     logger.info("播放进度 %.1f%% (%.0f/%.0fs)", pct, cur, dur)
+                    ui_log(f"{seg_title}：已播放 {int(pct)}%")
                     last_progress = pct
                 left_s = max(0, int(dur - cur))
                 update_status(
                     pct=int(pct),
-                    segment=self._item_key(page).split(":", 1)[-1],
+                    segment=seg_title,
                     remaining=f"{left_s // 60}分{left_s % 60}秒",
                 )
+                # 本次学习时长累计（每 10 秒写一次状态，避免频繁磁盘 IO）
+                now_t = time.time()
+                if now_t - last_time_report >= 10:
+                    record_course_time(course_name, "", int(now_t - last_time_report))
+                    last_time_report = now_t
 
             # 3) 完成判定：必须真正播完（ended），或已到最后一秒且暂停
             #    不再用 98% 提前收工——抢在平台进度上报前切走，会导致只记到 94%~96%
@@ -173,6 +182,7 @@ class VideoLearner:
             if finished:
                 pct_now = (cur / dur * 100) if dur else 100.0
                 logger.info("当前片段已播完（%.1f%%），等待页面自动切换", pct_now)
+                ui_log(f"片段学完：{seg_title if 'seg_title' in locals() else self._item_key(page).split(':', 1)[-1]}")
                 total_segments += 1
                 done_items.add(self._item_key(page))
                 last_progress = -1.0
