@@ -49,7 +49,8 @@
   .loginbox h2 { font-size:15px;margin:0 0 8px 0; }
   .loginbox p { margin:0 0 12px 0;color:var(--muted);line-height:1.6; }
   .tip { background:#eff6ff;color:var(--info);border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.6; }
-  .hide { display:none; }
+  /* 必须 !important：设置面板带 inline display:flex，普通 .hide 压不住 */
+  .hide { display:none !important; }
 </style>
 </head>
 <body>
@@ -135,9 +136,42 @@
   }
   function esc(x) { const d=document.createElement('div'); d.textContent=x||''; return d.innerHTML; }
 
+  // 预览环境（右侧面板/浏览器直接打开）没有 pywebview：注入本地 mock，保证界面可交互
+  const PREVIEW_KEY = 'daka_preview_settings';
+  function mockApi() {
+    const def = {
+      active_hours: [{start:'08:00',end:'12:00'},{start:'14:00',end:'22:00'}],
+      video_timeout_min: 180, login_timeout_sec: 300, browser_channel: 'msedge', log_mode: 'user',
+      entry_url: 'https://www.ttcdw.cn/...', login_url: 'https://auth.jx.smartedu.cn:8880/login?...',
+      home_url: 'https://www.jx.smartedu.cn/home',
+    };
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(PREVIEW_KEY) || '{}') || {}; } catch (e) {}
+    let mode = saved.log_mode || 'user';
+    const merged = { ...def, ...saved };
+    return {
+      get_settings: async () => ({ ...merged }),
+      save_settings: async (p) => {
+        try { localStorage.setItem(PREVIEW_KEY, JSON.stringify(p)); Object.assign(merged, p); mode = p.log_mode || mode; } catch (e) {}
+        return { ok: true, message: '预览模式：设置仅保存在本浏览器，真实窗口会写入 config.yaml' };
+      },
+      get_log_mode: async () => mode,
+      set_log_mode: async (m) => { mode = m; return m; },
+      get_status: async () => ({ state:'idle', message:'预览模式（未连接学习程序）', session_courses:[], categories:[], pct:0, course:'', segment:'', remaining:'' }),
+      get_logs: async () => ({ text:'', offset:0 }),
+      start: async () => ({ ok:false, message:'预览模式：请运行 daka.exe 后操作' }),
+      stop: async () => ({}), open_login: async () => {},
+    };
+  }
+  const hasPw = () => !!(window.pywebview && window.pywebview.api);
+  // 动态取 API：真实 pywebview.api 可能晚于脚本注入；一旦出现立刻优先用它
+  const _mock = mockApi();
+  const apiGet = () => (hasPw() ? window.pywebview.api : _mock);
+  const isPreview = () => !hasPw();
+
   function boot() {
     apiReady = true;
-    pywebview.api.get_log_mode().then(m => { logMode = m; updateModeButtons(); resetLogs(); });
+    apiGet().get_log_mode().then(m => { logMode = m; updateModeButtons(); resetLogs(); });
     tick();
   }
   function updateModeButtons() {
@@ -146,13 +180,14 @@
   }
   function resetLogs() { logOffset = 0; lastLogText = ''; $('logs').textContent = ''; }
 
-  if (window.pywebview && window.pywebview.api) boot();
-  else window.addEventListener('pywebviewready', boot);
+  if (hasPw()) boot();
+  else if (window.addEventListener) window.addEventListener('pywebviewready', boot);
+  if (isPreview()) setTimeout(boot, 50);  // 预览模式直接用 mock 启动
 
   async function tick() {
-    if (!apiReady || !window.pywebview || !window.pywebview.api) return;
+    if (!apiReady || !apiGet()) return;
     try {
-      const s = await pywebview.api.get_status();
+      const s = await apiGet().get_status();
       $('badge').className = 'badge state-' + s.state;
       $('stateText').textContent = LOG_STATE[s.state] || s.state;
       $('clock').textContent = new Date().toLocaleTimeString('zh-CN', {hour12:false});
@@ -189,7 +224,7 @@
         $('countdown').textContent = '剩余等待 ' + String(Math.floor(left/60)).padStart(2,'0') + ':' + String(left%60).padStart(2,'0');
       }
 
-      const log = await pywebview.api.get_logs(logOffset);
+      const log = await apiGet().get_logs(logOffset);
       if (log.text) {
         logOffset = log.offset;
         // 最新一行在最上：把新到的多行倒序插到顶部
@@ -205,17 +240,17 @@
   }
 
   async function setMode(m) {
-    logMode = await pywebview.api.set_log_mode(m);
+    logMode = await apiGet().set_log_mode(m);
     updateModeButtons(); resetLogs(); tick();
   }
   $('btnUser').onclick = () => setMode('user');
   $('btnDev').onclick = () => setMode('all');
-  $('btnStop').onclick = () => window.pywebview.api.stop();
-  $('btnRelogin').onclick = () => window.pywebview.api.open_login();
-  $('btnCancel').onclick = () => window.pywebview.api.stop();
+  $('btnStop').onclick = () => apiGet().stop();
+  $('btnRelogin').onclick = () => apiGet().open_login();
+  $('btnCancel').onclick = () => apiGet().stop();
   $('btnStart').onclick = async () => {
     try {
-      const r = await pywebview.api.start();
+      const r = await apiGet().start();
       if (r && r.message) $('stateText').textContent = r.message;
     } catch (e) { $('stateText').textContent = '启动失败：' + e; }
   };
@@ -225,7 +260,7 @@
   async function openSettings() {
     let s;
     try {
-      s = await pywebview.api.get_settings();
+      s = await apiGet().get_settings();
     } catch (e) {
       $('settingsBody').innerHTML = '<div style="color:var(--err)">读取设置失败：' + esc(String(e)) + '</div>';
       $('settingsMask').classList.remove('hide');
@@ -300,9 +335,9 @@
       login_url: $('setLoginUrl').value,
       home_url: $('setHomeUrl').value,
     };
-    const r = await pywebview.api.save_settings(payload);
+    const r = await apiGet().save_settings(payload);
     $('settingsMsg').textContent = r.message || '';
-    if (r.ok) { logMode = await pywebview.api.get_log_mode(); updateModeButtons(); }
+    if (r.ok) { logMode = await apiGet().get_log_mode(); updateModeButtons(); }
   };
   setInterval(tick, 1000);
 </script>
