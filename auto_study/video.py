@@ -7,7 +7,13 @@ from playwright.sync_api import Page
 
 from .checkin import CheckinHandler
 from .config import Config
-from .dialogs import handle_multi_course_dialog, has_multi_course_dialog
+from .dialogs import (
+    SessionExpiredError,
+    dismiss_session_expired_dialog,
+    handle_multi_course_dialog,
+    has_multi_course_dialog,
+    has_session_expired_dialog,
+)
 from .humanize import Humanizer
 from .locator import active_video, click_text, iter_frames
 from .logger import logger
@@ -58,7 +64,20 @@ class VideoLearner:
             if self.humanizer:
                 self.humanizer.maybe_scroll(page)
 
-            # 0) 最高优先：多课程保护弹窗（会导致视频被暂停）
+            # 0) 最高优先：登录态失效弹窗（"您已退出登录，请重新登录"）
+            #    它会暂停视频，且打卡/多课程检测都认不出它 → 不处理会一直卡住
+            if has_session_expired_dialog(page):
+                dismiss_session_expired_dialog(page)
+                raise SessionExpiredError("检测到登录态失效弹窗：您已退出登录，请重新登录")
+            #    以及整个页面被踢到登录页（没有弹窗直接跳转的情况）
+            try:
+                url_now = page.url or ""
+            except Exception:
+                url_now = ""
+            if "/login" in url_now.lower():
+                raise SessionExpiredError("课程页被重定向到登录页，登录态已失效")
+
+            # 0b) 其次：多课程保护弹窗（会导致视频被暂停）
             if has_multi_course_dialog(page):
                 handle_multi_course_dialog(page)
                 current_video_key = None
@@ -202,6 +221,10 @@ class VideoLearner:
         while time.time() < deadline:
             if active_video(page) is not None:
                 return True
+            # 登录态失效弹窗：视频会被暂停/消失，抛给上层重新登录
+            if has_session_expired_dialog(page):
+                dismiss_session_expired_dialog(page)
+                raise SessionExpiredError("等待视频时检测到登录态失效弹窗")
             # 等待期间也要处理干扰弹窗，避免被挡住而超时
             if has_multi_course_dialog(page):
                 handle_multi_course_dialog(page)
@@ -250,6 +273,9 @@ class VideoLearner:
             except Exception:
                 return False
 
+            if has_session_expired_dialog(page):
+                dismiss_session_expired_dialog(page)
+                raise SessionExpiredError("等待自动切换时检测到登录态失效弹窗")
             if has_multi_course_dialog(page):
                 handle_multi_course_dialog(page)
                 time.sleep(2)
@@ -370,6 +396,10 @@ class VideoLearner:
         """
         deadline = time.time() + timeout
         while time.time() < deadline:
+            # 登录态失效弹窗：课程页已被登出，等待列表必然超时 → 抛给上层重新登录
+            if has_session_expired_dialog(page):
+                dismiss_session_expired_dialog(page)
+                raise SessionExpiredError("打开课程时检测到登录态失效弹窗")
             # 多课程弹窗可能挡住列表，先处理
             if has_multi_course_dialog(page):
                 handle_multi_course_dialog(page)

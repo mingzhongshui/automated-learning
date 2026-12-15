@@ -1,9 +1,14 @@
-"""页面弹窗处理：多课程保护等干扰弹窗。
+"""页面弹窗处理：多课程保护、登录态失效等干扰弹窗。
 
 多课程保护弹窗（来自实测截图）：
   文案："您打开了多门课程，该课程已暂停学习" / "同一时间只可以学习一门课程"
   按钮："关闭页面"、"刷新页面，继续学习"
   处理：优先点"刷新页面，继续学习"恢复学习；其次"关闭页面"由上层重进。
+
+登录态失效弹窗（来自实测截图）：
+  标题"提示"，文案"您已退出登录，请重新登录。"，按钮"确定"
+  处理：关闭弹窗 → 抛 SessionExpiredError → 上层自动重新登录并回到刚才的课程继续学
+  （不处理的话：视频被暂停，打卡/多课程检测都认不出它 → 一直卡到单片段超时）
 """
 from __future__ import annotations
 
@@ -93,4 +98,43 @@ def handle_multi_course_dialog(page: Page) -> bool:
                     pass
         logger.warning("多课程弹窗出现但未找到可点击按钮")
         return True
+    return False
+
+
+# ---------- 登录态失效弹窗（"您已退出登录，请重新登录。"） ----------
+
+SESSION_EXPIRED_HINTS = ("您已退出登录", "请重新登录", "登录已过期", "登录已失效")
+
+
+class SessionExpiredError(RuntimeError):
+    """学习途中登录态失效（弹窗或跳登录页），需要重新登录后继续。"""
+
+
+def has_session_expired_dialog(page: Page) -> bool:
+    """是否出现"您已退出登录，请重新登录"弹窗（或同类登录失效提示）。"""
+    for frame in iter_frames(page):
+        for hint in SESSION_EXPIRED_HINTS:
+            if _find_visible_text(frame, hint) is not None:
+                return True
+    return False
+
+
+def dismiss_session_expired_dialog(page: Page) -> bool:
+    """关闭登录失效弹窗（点"确定"）。返回是否点到按钮。"""
+    for frame in iter_frames(page):
+        hit = any(_find_visible_text(frame, h) is not None for h in SESSION_EXPIRED_HINTS)
+        if not hit:
+            continue
+        for txt in ("确定", "我知道了", "关闭"):
+            btn = _find_visible_button(frame, txt)
+            if btn is not None:
+                try:
+                    btn.click(timeout=5000)
+                    logger.info("已关闭登录失效弹窗（点击【%s】）", txt)
+                    time.sleep(1)
+                    return True
+                except Exception as e:
+                    logger.debug("关闭登录失效弹窗失败(%s): %s", txt, e)
+        logger.warning("登录失效弹窗出现但未找到确定按钮")
+        return False
     return False

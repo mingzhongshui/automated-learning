@@ -15,6 +15,7 @@ from playwright.sync_api import Locator, Page
 
 from .checkin import CheckinHandler
 from .config import Config
+from .dialogs import SessionExpiredError, dismiss_session_expired_dialog, has_session_expired_dialog
 from .humanize import Humanizer
 from .locator import active_video, iter_frames
 from .logger import logger
@@ -87,8 +88,22 @@ class CourseRunner:
             logger.info("=== 分类[%s] ===", tab_title or "默认")
 
             while True:
+                # 登录态失效弹窗（"您已退出登录，请重新登录"）：关闭 → 重新登录 → 回当前分类
+                if has_session_expired_dialog(page):
+                    page = self._handle_session_expired(page, tab_title)
+                    if page is None:
+                        logger.error("登录态失效且重新登录未完成，停止学习")
+                        return
+                    continue
+
                 # 等列表数据完整（有进度列）再遍历，避免读到残缺行文本导致重复进入
                 if not self._wait_course_list_ready(page, timeout=20):
+                    if has_session_expired_dialog(page):
+                        page = self._handle_session_expired(page, tab_title)
+                        if page is None:
+                            logger.error("登录态失效且重新登录未完成，停止学习")
+                            return
+                        continue
                     logger.warning("列表数据未就绪，跳过该分类: %s", tab_title or "默认")
                     break
                 cards = self._course_rows(page)
@@ -136,14 +151,71 @@ class CourseRunner:
 
                 time.sleep(3)
                 learn_page = self._find_learning_page(page)
-                self.learner.learn_all_in_course(learn_page, course_name=name)
+                try:
+                    self.learner.learn_all_in_course(learn_page, course_name=name)
+                except SessionExpiredError as e:
+                    # 学习途中弹出"您已退出登录，请重新登录"→ 重新登录后重试这门课
+                    logger.warning("学习途中登录态失效：%s，重新登录后继续", e)
+                    new_page = self._relogin_and_resume(page)
+                    if new_page is None:
+                        logger.error("重新登录未完成，停止学习")
+                        return
+                    page = new_page
+                    visited.discard(vkey)  # 允许重试这门未学完的课
+                    if tab_title:
+                        self._switch_tab(page, tab_title)
+                    continue
+
                 self._back_to_list(page, learn_page)
+
+                # 登录态可能在学习途中失效：返回列表时被重定向到登录页
+                if "/login" in (page.url or "").lower():
+                    logger.warning("返回课程列表时被重定向到登录页，重新登录后继续")
+                    new_page = self._relogin_and_resume(page)
+                    if new_page is None:
+                        logger.error("重新登录未完成，停止学习")
+                        return
+                    page = new_page
 
                 # 返回列表会 goto entry_url（重置到默认分类）→ 切回当前分类继续
                 if tab_title:
                     self._switch_tab(page, tab_title)
 
         logger.info("全部分类课程已处理完毕")
+
+    # ---------- 登录态失效恢复 ----------
+
+    def _handle_session_expired(self, page: Page, tab_title: str = "") -> Page | None:
+        """关闭登录失效弹窗 → 重新登录并回课程列表 → 切回原分类。
+
+        返回可用的课程列表页；None 表示重新登录未完成。
+        """
+        dismiss_session_expired_dialog(page)
+        new_page = self._relogin_and_resume(page)
+        if new_page is None:
+            return None
+        if tab_title:
+            self._switch_tab(new_page, tab_title)
+        return new_page
+
+    def _relogin_and_resume(self, page: Page) -> Page | None:
+        """重新走入口导航（登录态失效时 navigate 内部会自动弹登录页并等待登录）回到课程列表。"""
+        if not self.navigator:
+            logger.error("未配置导航器，无法自动重新登录")
+            return None
+        self._close_old_lesson_pages(page)
+        for attempt in range(1, 3):
+            try:
+                new_page = self.navigator.navigate_to_classroom(page)
+                logger.info("已重新登录并回到课程列表: %s", (new_page.url or "")[:60])
+                return new_page
+            except LoginTimeoutError as e:
+                logger.error("重新登录未完成: %s", e)
+                return None
+            except Exception as e:
+                logger.warning("重新登录第 %d 次失败: %s", attempt, e)
+                time.sleep(3)
+        return None
 
     # ---------- 课程分类标签（人工智能课 / 其他通识课 / 专业课 / 研修总结 ...） ----------
 
@@ -297,6 +369,9 @@ class CourseRunner:
         """
         deadline = time.time() + timeout
         while time.time() < deadline:
+            # 登录态失效弹窗挡住页面：提前返回，交由上层恢复登录（不用傻等 20 秒）
+            if has_session_expired_dialog(page):
+                return False
             try:
                 cards = self._course_rows(page)
             except Exception:
