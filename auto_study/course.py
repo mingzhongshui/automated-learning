@@ -62,58 +62,175 @@ class CourseRunner:
             self.learner.learn_all_in_course(page, course_name=self._page_title(page))
             return
 
-        visited: set[str] = set()
-        while True:
-            # 等列表数据完整（有进度列）再遍历，避免读到残缺行文本导致重复进入
-            if not self._wait_course_list_ready(page, timeout=20):
-                logger.warning("课程列表数据未就绪，请运行 python main.py probe 抓取结构")
-                return
-            cards = self._course_rows(page)
-            if not cards:
-                logger.warning("未识别到课程列表，请运行 python main.py probe 抓取结构")
-                return
+        # 课程分类标签（人工智能课 / 其他通识课 / 专业课 ...）：
+        # 每个分类下有各自的课程列表，要逐个分类学完；"研修总结"等非课程标签跳过。
+        all_tabs = self._category_tabs(page)
+        if not all_tabs:
+            for _ in range(5):  # 分类标签可能异步渲染，稍等
+                time.sleep(1)
+                all_tabs = self._category_tabs(page)
+                if all_tabs:
+                    break
+        tab_titles = [t["title"] for t in all_tabs if t.get("title")]
+        if not tab_titles:
+            tab_titles = [""]  # 无分类标签结构（旧页面/单列表）：按默认列表处理
+        logger.info("课程分类: %s", " / ".join(tab_titles) or "(无，按单列表处理)")
 
-            next_course = None
-            for card in cards:
-                try:
-                    # 去重标识用【课程名】而非整行文本：
-                    # 行文本会随进度变化、渲染不完整而变化，导致同一门课被重复进入
-                    name = self._course_name(card, "").strip()
-                    key = name or card.inner_text().strip()[:100]
-                except Exception:
-                    continue
-                if key in visited:
-                    continue
-                if self._is_done(card):
-                    logger.info("跳过已完成课程: %s", name or key[:30])
-                    visited.add(key)
-                    continue
-                next_course = (card, key, name)
-                break
-
-            if next_course is None:
-                logger.info("全部课程已处理完毕")
-                return
-
-            card, key, name = next_course
-            visited.add(key)
-            name = name or self._course_name(card, key)
-            logger.info("进入课程: %s", name)
-
-            # 关键：进入新课程前关闭所有旧课程页
-            # 网站有"多门课程保护"：同时打开多门课会暂停学习
-            self._close_old_lesson_pages(page)
-
-            if not self._enter_course(page, card):
-                logger.warning("进入课程失败，继续下一个")
-                # 失败也要清理可能打开了一半的课程页
-                self._close_old_lesson_pages(page)
+        visited: set[tuple[str, str]] = set()
+        for tab_title in tab_titles:
+            if tab_title and self._is_non_course_tab(tab_title):
+                logger.info("跳过非课程分类: %s", tab_title)
                 continue
+            if tab_title and not self._switch_tab(page, tab_title):
+                logger.warning("切换分类「%s」失败，跳过", tab_title)
+                continue
+            logger.info("=== 分类[%s] ===", tab_title or "默认")
 
-            time.sleep(3)
-            learn_page = self._find_learning_page(page)
-            self.learner.learn_all_in_course(learn_page, course_name=name)
-            self._back_to_list(page, learn_page)
+            while True:
+                # 等列表数据完整（有进度列）再遍历，避免读到残缺行文本导致重复进入
+                if not self._wait_course_list_ready(page, timeout=20):
+                    logger.warning("列表数据未就绪，跳过该分类: %s", tab_title or "默认")
+                    break
+                cards = self._course_rows(page)
+                if not cards:
+                    logger.info("分类「%s」没有课程，跳过", tab_title or "默认")
+                    break
+
+                next_course = None
+                for card in cards:
+                    try:
+                        # 去重标识用【分类+课程名】而非整行文本：
+                        # 行文本会随进度变化、渲染不完整而变化，导致同一门课被重复进入
+                        name = self._course_name(card, "").strip()
+                        key = name or card.inner_text().strip()[:100]
+                    except Exception:
+                        continue
+                    vkey = (tab_title, key)
+                    if vkey in visited:
+                        continue
+                    if self._is_done(card):
+                        logger.info("跳过已完成课程: %s", name or key[:30])
+                        visited.add(vkey)
+                        continue
+                    next_course = (card, vkey, name)
+                    break
+
+                if next_course is None:
+                    logger.info("分类「%s」课程已全部处理完毕", tab_title or "默认")
+                    break
+
+                card, vkey, name = next_course
+                visited.add(vkey)
+                name = name or self._course_name(card, vkey[1])
+                logger.info("进入课程: %s", name)
+
+                # 关键：进入新课程前关闭所有旧课程页
+                # 网站有"多门课程保护"：同时打开多门课会暂停学习
+                self._close_old_lesson_pages(page)
+
+                if not self._enter_course(page, card):
+                    logger.warning("进入课程失败，继续下一个")
+                    # 失败也要清理可能打开了一半的课程页
+                    self._close_old_lesson_pages(page)
+                    continue
+
+                time.sleep(3)
+                learn_page = self._find_learning_page(page)
+                self.learner.learn_all_in_course(learn_page, course_name=name)
+                self._back_to_list(page, learn_page)
+
+                # 返回列表会 goto entry_url（重置到默认分类）→ 切回当前分类继续
+                if tab_title:
+                    self._switch_tab(page, tab_title)
+
+        logger.info("全部分类课程已处理完毕")
+
+    # ---------- 课程分类标签（人工智能课 / 其他通识课 / 专业课 / 研修总结 ...） ----------
+
+    # 非课程类标签：不学习（如"研修总结"不是课程列表）
+    _NON_COURSE_TAB_HINTS = ("研修总结",)
+
+    @classmethod
+    def _is_non_course_tab(cls, title: str) -> bool:
+        t = (title or "").replace(" ", "")
+        return any(h in t for h in cls._NON_COURSE_TAB_HINTS)
+
+    def _category_tabs(self, page: Page) -> list[dict]:
+        """读取课程分类标签列表 [{idx, title, active}]（按页面顺序）。
+
+        真实 DOM：
+          <div class="assessItem-part">
+            <div class="item-one assess-active">
+              <span class="item-img"><img .../></span>
+              <span class="item-title">人工智能课</span>
+            </div>
+            ...（其他通识课、专业课、研修总结）
+          </div>
+        以 .item-title 取标题；无 item-title 时用整块文本（如"研修总结"）。
+        """
+        js = """() => {
+            let items = [];
+            document.querySelectorAll('[class*="assessItem"]').forEach(r => {
+                r.querySelectorAll('.item-one').forEach(e => items.push(e));
+            });
+            if (!items.length) items = Array.from(document.querySelectorAll('.item-one'));
+            return items.map((e, i) => {
+                const t = e.querySelector('.item-title');
+                return {
+                    idx: i,
+                    title: ((t ? t.innerText : e.innerText) || '').trim().slice(0, 30),
+                    active: (e.className || '').toString().indexOf('assess-active') >= 0
+                };
+            });
+        }"""
+        try:
+            return page.evaluate(js) or []
+        except Exception:
+            return []
+
+    def _switch_tab(self, page: Page, title: str) -> bool:
+        """点击指定分类标签，等激活态切过去、列表刷新。"""
+        target = None
+        for t in self._category_tabs(page):
+            if t["title"] == title:
+                target = t
+                break
+        if target is None:
+            logger.warning("未找到分类标签: %s", title)
+            return False
+        if target.get("active"):
+            return True
+        try:
+            ok = page.evaluate("""(idx) => {
+                let items = [];
+                document.querySelectorAll('[class*="assessItem"]').forEach(r => {
+                    r.querySelectorAll('.item-one').forEach(e => items.push(e));
+                });
+                if (!items.length) items = Array.from(document.querySelectorAll('.item-one'));
+                const el = items[idx];
+                if (!el) return false;
+                el.click();
+                return true;
+            }""", target["idx"])
+            if not ok:
+                return False
+        except Exception as e:
+            logger.warning("点击分类标签失败(%s): %s", title, e)
+            return False
+
+        # 等激活态切到目标标签（最多 8 秒），再多等一会儿列表接口返回
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            try:
+                active_now = [t["title"] for t in self._category_tabs(page) if t.get("active")]
+                if title in active_now:
+                    break
+            except Exception:
+                pass
+            time.sleep(0.5)
+        time.sleep(1.5)
+        logger.info("已切换到分类: %s", title)
+        return True
 
     def _close_old_lesson_pages(self, page: Page) -> int:
         """关闭所有旧的课程视频页（videorevision），确保同一时间只有一门课。

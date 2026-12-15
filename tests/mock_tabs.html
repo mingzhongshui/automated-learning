@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>我的课堂 - 分类标签模拟</title>
+<style>
+  .item-one { display: inline-block; padding: 6px 10px; margin-right: 6px; border: 1px solid #ccc; cursor: pointer; }
+  .assess-active { background: #e0f0ff; border-color: #409eff; }
+  .row { padding: 6px 4px; border-bottom: 1px solid #eee; }
+  .empty { padding: 8px; color: #999; }
+</style></head>
+<body>
+<div class="assessItem-part">
+  <div class="item-one assess-active" data-tab="t1"><span class="item-img"></span><span class="item-title">人工智能课</span></div>
+  <div class="item-one" data-tab="t2"><span class="item-img"></span><span class="item-title">其他通识课</span></div>
+  <div class="item-one" data-tab="t3"><span class="item-img"></span><span class="item-title">专业课</span></div>
+  <div class="item-one" data-tab="t4"><span class="item-img"></span><span>研修总结</span></div>
+</div>
+<div id="list"></div>
+<script>
+const DEFAULT = {
+  t1: [{name: '课程A-人工智能', pct: 100}, {name: '课程B-人工智能', pct: 50}],
+  t2: [{name: '课程C-通识', pct: 0}, {name: '课程D-通识', pct: 100}],
+  t3: [{name: '课程E-专业', pct: 20}],
+  t4: []
+};
+let data = JSON.parse(localStorage.getItem('tabdata') || 'null') || JSON.parse(JSON.stringify(DEFAULT));
+let CURRENT = 't1';
+
+function save(){ localStorage.setItem('tabdata', JSON.stringify(data)); }
+
+function render(){
+  const rows = (data[CURRENT] || []).map(c =>
+    '<tr class="el-table__row"><td><span class="course-name">' + c.name + '</span></td>' +
+    '<td>00:10:00</td><td>' + c.pct + '%</td>' +
+    '<td><a class="btn study-btn">学习</a></td></tr>'
+  ).join('');
+  document.getElementById('list').innerHTML = rows
+    ? '<table><tbody>' + rows + '</tbody></table>'
+    : '<div class="empty">暂无课程</div>';
+  document.querySelectorAll('.item-one').forEach(e => {
+    e.classList.toggle('assess-active', e.dataset.tab === CURRENT);
+  });
+}
+document.querySelectorAll('.item-one').forEach(e => e.addEventListener('click', () => {
+  CURRENT = e.dataset.tab;
+  render();
+}));
+window.__markDone = (name) => {
+  Object.keys(data).forEach(k => data[k].forEach(c => { if (c.name === name) c.pct = 100; }));
+  save(); render();
+};
+render();
+</script>
+</body>
+</html>
