@@ -60,6 +60,31 @@ def acquire_lock() -> bool:
         return False
 
 
+def cleanup_orphan_workers() -> None:
+    """清理上次 GUI 异常退出遗留的孤儿 worker（连同其浏览器/WebView2 子进程）。
+
+    拿到单实例锁说明当前没有别的 GUI；此时若 .worker.pid 记录的进程还活着，
+    必是上次崩溃遗留的孤儿，它可能干扰新窗口初始化（pywebview 偶发 KeyError: 'master'）。
+    """
+    pid_file = STATUS_FILE.parent / ".worker.pid"
+    try:
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
+    except Exception:
+        return
+    try:
+        pid_file.unlink(missing_ok=True)
+    except Exception:
+        pass
+    # 用 taskkill 探测并结束；进程不存在时返回非 0，属正常
+    try:
+        r = subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        if r.returncode == 0:
+            logger.info("已清理上次遗留的孤儿学习进程 PID=%s", pid)
+    except Exception:
+        pass
+
+
 def worker_cmd() -> list[str]:
     """开发态跑 main.py；打包态用同一个 exe 的 --worker 参数。"""
     if getattr(sys, "frozen", False):
@@ -80,6 +105,11 @@ def start_worker() -> None:
         env["DAKA_STATUS_FILE"] = str(STATUS_FILE)
         try:
             _worker = subprocess.Popen(worker_cmd(), cwd=str(PROJECT_ROOT), env=env)
+            # 记录 worker PID 到独立文件，供下次启动时清理上次崩溃遗留的孤儿
+            try:
+                (STATUS_FILE.parent / ".worker.pid").write_text(str(_worker.pid), encoding="utf-8")
+            except Exception:
+                pass
         except Exception as e:
             logger.error("启动后台学习进程失败: %s", e)
             StatusStore(STATUS_FILE).update(state="error", message=f"启动学习进程失败：{e}")
@@ -103,6 +133,10 @@ def stop_worker() -> None:
             except Exception:
                 pass
         _worker = None
+    try:
+        (STATUS_FILE.parent / ".worker.pid").unlink(missing_ok=True)
+    except Exception:
+        pass
     # 用 idle 而非 done：done 语义是"全部学完"，idle 表示"已停止，可重新开始"
     StatusStore(STATUS_FILE).update(state="idle", message="已停止学习，可点击【继续学习】")
 
@@ -303,6 +337,13 @@ def run() -> None:
         bring_existing_to_front()
         return
 
+    # 清理上次异常退出遗留的孤儿 worker（其父 GUI 已不在）——它们会残留 WebView2/浏览器进程，
+    # 干扰新窗口初始化（pywebview 偶发 KeyError: 'master' 的常见诱因）。
+    try:
+        cleanup_orphan_workers()
+    except Exception as e:
+        logger.warning("清理孤儿进程失败（忽略）: %s", e)
+
     # 就绪态：只显示"等待开始"，不启动浏览器
     STATUS_FILE.parent.mkdir(parents=True, exist_ok=True)
     StatusStore(STATUS_FILE).update(**{**DEFAULT_STATUS, "state": "idle", "message": "已就绪，请点击【开始学习】"})
@@ -318,4 +359,13 @@ def run() -> None:
     )
     window.events.closing += on_closing
     # 不再自动启动学习：窗口先显示就绪页，用户点【开始学习】才启动浏览器
-    webview.start()
+    try:
+        webview.start()
+    except KeyError as e:
+        # pywebview 已知竞态：窗口未完全注册就关闭时，内部 del BrowserView.instances['master'] 抛 KeyError。
+        # 多因旧 WebView2 残留进程干扰初始化；不弹 Python 错误框，写日志后安静收尾（重启即恢复）。
+        logger.warning("WebView 内部竞态异常（重启即可恢复）: %s", e)
+        ui_log(f"窗口启动时遇到短暂冲突，已安全退出；请重新打开工具（{e}）")
+    except Exception as e:
+        logger.exception("窗口运行异常: %s", e)
+        ui_log(f"窗口运行异常，请重新打开工具：{str(e)[:80]}")
