@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from auto_study.status import DEFAULT_STATUS, StatusStore, read_status, status_path  # noqa: E402
-from gui.app import Api, worker_cmd  # noqa: E402
+from gui.app import Api, bring_existing_to_front, worker_cmd  # noqa: E402
 
 
 def main() -> None:
@@ -48,6 +48,15 @@ def main() -> None:
     assert "GUI 测试日志行" in r2["text"], r2
     assert r2["offset"] > r1["offset"]
     print("日志增量读取 ✓ offset", r1["offset"], "->", r2["offset"])
+
+    r0 = api.get_logs(0)
+    assert "GUI 测试日志行" in r0["text"]
+    assert r0["offset"] == log.stat().st_size
+    assert len(r0["text"].splitlines()) <= 40
+    print(f"首次日志只读最近 40 行 ✓（实际 {len(r0['text'].splitlines())} 行）")
+
+    bring_existing_to_front()  # 无窗口时应静默不抛错
+    print("重复启动置前函数（无窗口时）无副作用 ✓")
 
     cmd = worker_cmd()
     assert cmd[0] == sys.executable and cmd[-1].endswith("main.py"), cmd

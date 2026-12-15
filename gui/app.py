@@ -84,6 +84,7 @@ class Api:
         return data
 
     def get_logs(self, offset: int) -> dict[str, Any]:
+        """首次（offset=0）只返回最近 40 行，避免把整个历史日志灌进界面。"""
         try:
             offset = max(0, int(offset))
         except Exception:
@@ -91,14 +92,14 @@ class Api:
         try:
             if not LOG_FILE.exists():
                 return {"text": "", "offset": 0}
-            size = LOG_FILE.stat().st_size
-            if offset > size:
-                offset = 0
             with LOG_FILE.open("rb") as f:
-                f.seek(offset)
                 raw = f.read()
-                new_offset = f.tell()
-            return {"text": raw.decode("utf-8", errors="replace"), "offset": new_offset}
+            size = len(raw)
+            if offset == 0 or offset > size:
+                lines = raw.splitlines(keepends=True)
+                tail = b"".join(lines[-40:])
+                return {"text": tail.decode("utf-8", errors="replace"), "offset": size}
+            return {"text": raw[offset:].decode("utf-8", errors="replace"), "offset": size}
         except Exception:
             return {"text": "", "offset": offset}
 
@@ -117,15 +118,23 @@ def on_closing() -> None:
     stop_worker()
 
 
+def bring_existing_to_front() -> None:
+    """重复启动时把已打开的主窗口切到前台（Windows）。"""
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        hwnd = u.FindWindowW(None, "daka · 继续教育学习助手")
+        if hwnd:
+            u.ShowWindow(hwnd, 9)  # SW_RESTORE
+            u.SetForegroundWindow(hwnd)
+    except Exception:
+        pass
+
+
 def run() -> None:
     if not acquire_lock():
-        webview.create_window(
-            "daka · 已在运行",
-            html="<div style='font-family:Microsoft YaHei;padding:32px'>"
-                 "<h3>daka 已在运行</h3><p>同一时间只允许一个窗口，请切换到已打开的窗口。</p></div>",
-            width=420, height=200,
-        )
-        webview.start()
+        # 不弹第二个窗口：把已有窗口切到前台后静默退出
+        bring_existing_to_front()
         return
 
     api = Api()
