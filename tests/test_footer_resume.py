@@ -40,6 +40,9 @@ def main() -> None:
         """)
         pg = ctx.new_page()
         pg.goto(HTML, wait_until="domcontentloaded")
+        # 标记"首次确认已看过"，让本测试专注验证底栏与继续学习
+        pg.evaluate("try{localStorage.setItem('daka_start_tip_shown','1')}catch(e){}")
+        pg.reload(wait_until="domcontentloaded")
         pg.wait_for_timeout(600)
 
         # ① 日志 60 行撑满后，停止按钮仍必须在视口内可见

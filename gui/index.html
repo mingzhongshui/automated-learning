@@ -290,6 +290,21 @@
   <button id="btnStop" class="danger">停止学习</button>
 </div>
 
+<!-- 首次启动确认：告知"先首页后登录"是正常流程 -->
+<div id="startTipMask" class="hide" style="position:fixed;inset:0;background:rgba(28,25,23,.38);display:flex;align-items:center;justify-content:center;z-index:60;">
+  <div class="setting-panel" style="width:480px;">
+    <div class="card-label">BEFORE YOU START</div>
+    <h3 style="margin-top:6px;">开始学习前，请先了解</h3>
+    <div class="tip" style="margin-top:14px;">
+      点确认后会打开浏览器。如果还没登录，页面会先短暂显示首页验证登录状态，再自动跳到登录页——这是正常流程，不是出错，请在浏览器里完成登录即可。
+    </div>
+    <div class="btn-row" style="border-top:1px solid var(--line-2);padding-top:14px;margin-top:16px;">
+      <button id="btnStartConfirm" class="primary">知道了，开始学习</button>
+      <button id="btnStartCancel">取消</button>
+    </div>
+  </div>
+</div>
+
 <!-- 设置面板 -->
 <div id="settingsMask" class="hide" style="position:fixed;inset:0;background:rgba(28,25,23,.38);display:flex;align-items:center;justify-content:center;z-index:50;">
   <div class="setting-panel">
@@ -447,13 +462,32 @@
   }
   $('btnUser').onclick = () => setMode('user');
   $('btnDev').onclick = () => setMode('all');
-  async function startLearning() {
+  // 真正启动浏览器/学习进程
+  async function doStart() {
     try {
       const r = await safeApi('start', {ok:false, message:'启动失败：接口不可用'});
       if (r && r.message) $('stateText').textContent = r.message;
       setTimeout(tick, 300);  // 立即刷新按钮状态，不等下一秒轮询
     } catch (e) { $('stateText').textContent = '启动失败：' + e; }
   }
+  // 首次启动确认：只弹一次，之后直接启动
+  const START_TIP_KEY = 'daka_start_tip_shown';
+  function startTipShown() {
+    try { return localStorage.getItem(START_TIP_KEY) === '1'; } catch (e) { return false; }
+  }
+  function markStartTipShown() {
+    try { localStorage.setItem(START_TIP_KEY, '1'); } catch (e) {}
+  }
+  function startLearning() {
+    if (startTipShown()) { doStart(); return; }
+    $('startTipMask').classList.remove('hide');
+  }
+  $('btnStartConfirm').onclick = () => {
+    markStartTipShown();
+    $('startTipMask').classList.add('hide');
+    doStart();
+  };
+  $('btnStartCancel').onclick = () => $('startTipMask').classList.add('hide');
   $('btnStop').onclick = () => safeApi('stop', {});
   $('btnRelogin').onclick = () => safeApi('open_login', {});
   $('btnCancel').onclick = () => safeApi('stop', {});
