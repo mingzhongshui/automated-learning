@@ -19,3 +19,7 @@ logs/
 dist/
 build/
 *.spec
+
+# 测试临时文件
+tests/_tmp_state.json
+tests/_test.log
