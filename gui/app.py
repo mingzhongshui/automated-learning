@@ -296,6 +296,55 @@ class Api:
     def stop(self) -> None:
         stop_worker()
 
+    def clear_user_data(self) -> dict[str, Any]:
+        """清除本机保存的用户数据：登录态 + 学习状态 + 日志 + pywebview 浏览器缓存。
+
+        用于把程序转交给他人时，避免带上前一个人的登录信息和学习痕迹。
+        先停止正在运行的学习进程，避免清完后又被写回。
+        """
+        removed: list[str] = []
+        try:
+            stop_worker()  # 若在学习，先停，防止删完又被写回
+        except Exception:
+            pass
+        # ① 登录态 / 状态 / 运行日志（程序目录）
+        # 即使 config.yaml 损坏也要能清除，失败则退回默认的 state/auth_state.json
+        try:
+            cfg = Config.load(str(PROJECT_ROOT / "config.yaml"))
+            auth_path = cfg.state_path
+        except Exception:
+            auth_path = PROJECT_ROOT / "state" / "auth_state.json"
+        targets = [
+            auth_path,                            # state/auth_state.json（最重要）
+            PROJECT_ROOT / "logs" / "study.log",
+            PROJECT_ROOT / "logs" / "ui.log",
+            PROJECT_ROOT / "state" / ".worker.pid",
+        ]
+        for p in targets:
+            try:
+                if p.exists():
+                    p.unlink()
+                    removed.append(p.name)
+            except Exception as e:
+                logger.warning("清除失败 %s: %s", p, e)
+        # ② pywebview 的 WebView2 缓存（可能残留站点 cookie，虽登录态主要靠 storage_state）
+        try:
+            import shutil
+            cache = Path(os.environ.get("LOCALAPPDATA", "")) / "pywebview"
+            if cache.exists():
+                shutil.rmtree(cache, ignore_errors=True)
+                removed.append("浏览器缓存")
+        except Exception:
+            pass
+        # ③ 重置状态为就绪
+        try:
+            StatusStore(STATUS_FILE).update(**{**DEFAULT_STATUS, "state": "idle", "message": "已清除用户数据，可重新开始"})
+        except Exception:
+            pass
+        # 不写 ui_log：否则清除后又留一条日志，转交时不干净
+        logger.info("已清除用户数据: %s", ", ".join(removed))
+        return {"ok": True, "removed": removed, "message": "已清除本机登录态、学习记录和日志，可以安全转交他人"}
+
     def start(self) -> dict[str, Any]:
         """用户点【开始学习】后才启动浏览器/学习进程。"""
         if _worker is not None and _worker.poll() is None:
