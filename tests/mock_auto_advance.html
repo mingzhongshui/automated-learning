@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>自动连播模拟</title>
+<style>video{width:200px;height:100px;background:#eee}</style>
+</head>
+<body>
+<video id="v1"></video>
+<video id="v2" style="display:none"></video>
+<div id="list">
+  <div class="videorevision-catalogue-single on" data-progress="0">
+    <span class="videorevision-catalogue-single-name">第1节</span> <span class="pct">0%</span>
+  </div>
+  <div class="videorevision-catalogue-single" data-progress="0">
+    <span class="videorevision-catalogue-single-name">第2节</span> <span class="pct">0%</span>
+  </div>
+</div>
+<script>
+const v1=document.getElementById('v1'), v2=document.getElementById('v2');
+const items=document.querySelectorAll('.videorevision-catalogue-single');
+const D=6;
+const st={t1:0,t2:0,play1:true,end1:false,play2:false,end2:false};
+const sm=location.search.match(/start=(\d+)/);
+if(sm){ st.t1 = D*parseInt(sm[1],10)/100; }
+
+function def(el,prop,fn){ Object.defineProperty(el,prop,{get:fn,configurable:true}); }
+def(v1,'duration',()=>D); def(v1,'currentTime',()=>st.t1);
+def(v1,'paused',()=>!st.play1); def(v1,'ended',()=>st.end1);
+def(v1,'currentSrc',()=>'/v1.mp4'); def(v1,'src',()=>'/v1.mp4');
+def(v2,'duration',()=>D); def(v2,'currentTime',()=>st.t2);
+def(v2,'paused',()=>!st.play2); def(v2,'ended',()=>st.end2);
+def(v2,'currentSrc',()=>'/v2.mp4'); def(v2,'src',()=>'/v2.mp4');
+
+window.__log=[];
+
+setInterval(()=>{
+  if(st.play1 && !st.end1){
+    st.t1=Math.min(D, st.t1+0.6);
+    items[0].querySelector('.pct').textContent=Math.round(st.t1/D*100)+'%';
+    if(st.t1>=D){
+      st.end1=true; st.play1=false;
+      items[0].querySelector('.pct').textContent='100%';
+      window.__log.push('v1 ended at '+Date.now());
+      if(location.search.indexOf('noadv')<0){ setTimeout(autoAdvance, 2000); }
+    }
+  } else if(st.play2 && !st.end2){
+    st.t2=Math.min(D, st.t2+0.6);
+    items[1].querySelector('.pct').textContent=Math.round(st.t2/D*100)+'%';
+    if(st.t2>=D){
+      st.end2=true; st.play2=false;
+      items[1].querySelector('.pct').textContent='100%';
+      window.__log.push('v2 ended at '+Date.now());
+    }
+  }
+},100);
+
+function autoAdvance(){
+  if(st.play2) return;
+  v1.style.display='none'; v2.style.display='block';
+  items[0].classList.remove('on'); items[1].classList.add('on');
+  st.play2=true;
+  window.__log.push('auto advanced to v2');
+}
+
+items.forEach((it,i)=>{
+  it.addEventListener('click', ()=>{ if(i===1 && st.end1) autoAdvance(); });
+});
+</script>
+</body>
+</html>

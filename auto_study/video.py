@@ -1,0 +1,446 @@
+"""单个视频片段的学习：播放监控 + 打卡联动 + 切换下一个。"""
+from __future__ import annotations
+
+import time
+
+from playwright.sync_api import Page
+
+from .checkin import CheckinHandler
+from .config import Config
+from .dialogs import handle_multi_course_dialog, has_multi_course_dialog
+from .humanize import Humanizer
+from .locator import active_video, click_text, iter_frames
+from .logger import logger
+
+
+class VideoLearner:
+    def __init__(self, cfg: Config, checkin: CheckinHandler, humanizer: Humanizer | None = None):
+        self.cfg = cfg
+        self.checkin = checkin
+        self.humanizer = humanizer
+
+    def learn_all_in_course(self, page: Page, course_name: str = "") -> bool:
+        """学习当前课程页里的所有视频片段，直到没有下一个。
+
+        返回 True 表示正常学完（或检测到全部完成）。
+        """
+        logger.info("开始学习课程: %s", course_name or "(未命名)")
+        # 等视频列表渲染完成后，定位第一个未完成（<100%）的片段开始学习
+        self._wait_list_ready(page, timeout=15)
+        if not self.first_unfinished(page):
+            # 没有未完成片段：若列表已全部 100%，说明该课程早已学完
+            # （常见于列表数据未刷新导致的重复进入），立即退出，不要白播已完成的片段
+            if self._all_done(page):
+                logger.info("该课程所有片段均已 100%%，无需学习，直接返回")
+                return True
+        last_progress = -1.0
+        last_cur = -1.0
+        stuck_since = time.time()
+        total_segments = 0
+        current_video_key = None  # 当前视频标识，用于检测手动/自动切换
+        done_items: set[str] = set()  # 本轮已播完的片段，避免回头补播时重播
+
+        while True:
+            # 页面被关闭（如点了"关闭页面"）则退出，交由上层重新进入
+            try:
+                if page.is_closed():
+                    logger.warning("课程页已被关闭，退出当前课程")
+                    return False
+            except Exception:
+                return False
+
+            # 时段限制：播放中不打断，仅在检查点确认（超出时段则暂停等待）
+            if self.humanizer and not self.humanizer.is_active_time():
+                logger.info("当前视频播放中已超出允许时段，等本段播完再暂停")
+                self.humanizer.wait_until_active()
+
+            # 模拟真人偶尔滚动页面
+            if self.humanizer:
+                self.humanizer.maybe_scroll(page)
+
+            # 0) 最高优先：多课程保护弹窗（会导致视频被暂停）
+            if has_multi_course_dialog(page):
+                handle_multi_course_dialog(page)
+                current_video_key = None
+                last_progress = -1.0
+                last_cur = -1.0
+                stuck_since = time.time()
+                time.sleep(2)
+                continue
+
+            # 1) 优先处理打卡弹窗（可能随时出现）
+            if self.checkin.has_dialog(page):
+                ok = self.checkin.handle(page)
+                if not ok:
+                    # 处理失败时短暂冷却，避免死循环刷错误，同时不阻断播放
+                    logger.warning("打卡处理未成功，5秒后重试（不影响视频播放）")
+                    time.sleep(5)
+                else:
+                    time.sleep(1)
+                continue
+
+            # 2) 读取当前视频状态
+            v = active_video(page)
+            if v is None:
+                # 视频元素短暂消失：多数是正在切集，先等页面自己加载出来
+                if self._wait_for_video(page, seconds=25):
+                    continue
+                logger.warning("25 秒内未检测到视频元素，开始兜底处理")
+                if self._all_done(page):
+                    logger.info("右侧列表全部 100%%，课程 %s 全部学完", course_name)
+                    return True
+                if self._switch_next(page):
+                    current_video_key = None
+                    stuck_since = time.time()
+                    continue
+                if self.first_unfinished(page, skip=done_items):
+                    current_video_key = None
+                    stuck_since = time.time()
+                    continue
+                logger.info("没有下一个视频，课程结束")
+                break
+
+            # 2b) 视频切换检测（关键修复：进度累加 bug）
+            vkey = v.get("video_key", "")
+            if current_video_key is None:
+                current_video_key = vkey
+            elif vkey != current_video_key:
+                # 视频已切换（可能是程序切的，也可能是用户手动切的）
+                logger.info("检测到视频切换，重置进度基准 (%.0fs -> %.0fs)", last_cur, v["currentTime"])
+                current_video_key = vkey
+                last_progress = -1.0
+                last_cur = -1.0
+                stuck_since = time.time()
+                time.sleep(1)
+                continue  # 重新读取，避免用旧数据判定
+
+            cur, dur = v["currentTime"], v["duration"]
+            if dur > 0:
+                pct = cur / dur * 100
+                if int(pct) // 10 != int(last_progress) // 10:
+                    logger.info("播放进度 %.1f%% (%.0f/%.0fs)", pct, cur, dur)
+                    last_progress = pct
+
+            # 3) 完成判定：必须真正播完（ended），或已到最后一秒且暂停
+            #    不再用 98% 提前收工——抢在平台进度上报前切走，会导致只记到 94%~96%
+            finished = False
+            if dur > 1:
+                if v.get("ended"):
+                    finished = True
+                elif cur >= dur - 1 and v.get("paused"):
+                    finished = True
+            if finished:
+                pct_now = (cur / dur * 100) if dur else 100.0
+                logger.info("当前片段已播完（%.1f%%），等待页面自动切换", pct_now)
+                total_segments += 1
+                done_items.add(self._item_key(page))
+                last_progress = -1.0
+                last_cur = -1.0
+
+                # 被动优先：等页面自己跳到下一段（平台自己的连播逻辑最稳）
+                if self._wait_auto_advance(page, current_video_key, timeout=40):
+                    logger.info("页面已自动切换到下一段")
+                    current_video_key = None
+                    stuck_since = time.time()
+                    continue
+
+                # 兜底：页面没自动跳，主动点一次
+                logger.info("页面未自动切换，兜底点击下一个")
+                if not self._switch_next(page):
+                    # 后面没有了，回头补前面未完成的（如断点续播剩下的尾巴）
+                    if self.first_unfinished(page, skip=done_items):
+                        logger.info("回头补播前面未完成的片段")
+                        current_video_key = None
+                        stuck_since = time.time()
+                        continue
+                    # 结束前复核：给平台进度上报留时间，避免刚播完就判结束
+                    if not self._all_done(page):
+                        logger.info("等待 10 秒后复核列表进度...")
+                        time.sleep(10)
+                    if self._all_done(page):
+                        logger.info("右侧列表全部 100%%，课程 %s 全部学完", course_name)
+                        return True
+                    if self.first_unfinished(page, skip=done_items):
+                        logger.info("复核后发现未完成片段，继续学习")
+                        current_video_key = None
+                        stuck_since = time.time()
+                        continue
+                    logger.info("没有下一个视频，课程结束")
+                    return True
+                current_video_key = None
+                stuck_since = time.time()
+                continue
+
+            # 4) 卡住检测：比较 currentTime（秒）而非百分比
+            if v.get("paused"):
+                if time.time() - stuck_since > 45:
+                    logger.warning("视频暂停超过45秒，检查是否为打卡弹窗或尝试播放")
+                    if self.checkin.has_dialog(page):
+                        self.checkin.handle(page)
+                    else:
+                        self._try_play(page)
+                    stuck_since = time.time()
+            else:
+                if cur > last_cur + 0.5:  # 进度有实际推进
+                    stuck_since = time.time()
+            last_cur = cur
+
+            # 5) 单片段超时保护
+            if time.time() - stuck_since > self.cfg.video_timeout_min * 60:
+                logger.warning("单个视频超过 %d 分钟未完成，跳过", self.cfg.video_timeout_min)
+                if not self._switch_next(page):
+                    return False
+                stuck_since = time.time()
+                current_video_key = None
+
+            time.sleep(self.cfg.poll_interval)
+
+        return True
+
+    def _wait_for_video(self, page: Page, seconds: int) -> bool:
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if active_video(page) is not None:
+                return True
+            # 等待期间也要处理干扰弹窗，避免被挡住而超时
+            if has_multi_course_dialog(page):
+                handle_multi_course_dialog(page)
+                time.sleep(2)
+                continue
+            if self.checkin.has_dialog(page):
+                self.checkin.handle(page)
+            time.sleep(1)
+        return False
+
+    def _current_item_idx(self, page: Page) -> int | None:
+        """右侧列表当前高亮项的索引。"""
+        for v in self._video_list(page):
+            if v["isCurrent"]:
+                return v["idx"]
+        return None
+
+    def _item_key(self, page: Page) -> str:
+        """当前列表项的唯一标识（索引+标题），用于去重。"""
+        for v in self._video_list(page):
+            if v["isCurrent"]:
+                return f"{v['idx']}:{v['title']}"
+        return ""
+
+    def _all_done(self, page: Page) -> bool:
+        """右侧列表是否全部 100%。读不到列表时不武断判定。"""
+        vids = self._video_list(page)
+        if not vids:
+            return False
+        return all(v["pct"] >= 100 for v in vids)
+
+    def _wait_auto_advance(self, page: Page, old_key: str | None, timeout: int = 40) -> bool:
+        """播完后等待页面自己切到下一段。
+
+        判据（任一）：
+          1) 右侧列表当前高亮项索引变化
+          2) video_key 变化且新视频刚开始播
+        等待期间继续处理打卡/多课程弹窗，避免被挡住。
+        """
+        old_idx = self._current_item_idx(page)
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                if page.is_closed():
+                    return False
+            except Exception:
+                return False
+
+            if has_multi_course_dialog(page):
+                handle_multi_course_dialog(page)
+                time.sleep(2)
+                continue
+            if self.checkin.has_dialog(page):
+                self.checkin.handle(page)
+                time.sleep(1)
+                continue
+
+            # 列表已全部 100%（平台进度已上报到位），无需再等
+            if self._all_done(page):
+                logger.info("列表已全部 100%%，无需等待自动切换")
+                return False
+
+            # 判据1：列表当前项变了
+            idx = self._current_item_idx(page)
+            if idx is not None and old_idx is not None and idx != old_idx:
+                logger.info("列表当前项 %s → %s，页面已跳转", old_idx, idx)
+                return True
+
+            # 判据2：video 换了且新视频从开头播
+            v = active_video(page)
+            if v is not None:
+                nk = v.get("video_key", "")
+                if old_key and nk and nk != old_key:
+                    if v["currentTime"] < max(5.0, v["duration"] * 0.5):
+                        logger.info("视频源已变化，页面已跳转")
+                        return True
+            time.sleep(1)
+        return False
+
+    def _try_play(self, page: Page) -> None:
+        """尝试调用 video.play()（在允许的 frame 内）。"""
+        for frame in iter_frames(page):
+            try:
+                frame.evaluate("() => document.querySelectorAll('video').forEach(v => { if (v.paused) v.play().catch(()=>{}); })")
+            except Exception:
+                pass
+
+    def _video_list(self, page: Page) -> list[dict]:
+        """读取右侧视频列表：索引、进度百分比、是否当前项。
+
+        真实 DOM（实测抓取）：
+          <div class="videorevision-catalogue-single on"
+               data-studyprogress="300"    ← 不是百分比（秒/学习值），绝不可当进度
+               data-progress="0.11">       ← 小数比例 0.11 = 11%
+            标题 | 00:43:30 | 11%          ← 文本百分比最可靠
+          </div>
+        进度来源优先级：文本 XX% > data-progress(小数×100)。
+        不使用 data-studyprogress（语义不明，曾被误读为 300%）。
+        """
+        js = r"""(itemSel) => {
+            let items = Array.from(document.querySelectorAll(itemSel))
+                .filter(e => e.offsetParent !== null)
+                .filter(e => e.classList && e.classList.contains('videorevision-catalogue-single'));
+            if (items.length < 2) {
+                items = Array.from(document.querySelectorAll('.videorevision-catalogue-single'))
+                    .filter(e => e.offsetParent !== null);
+            }
+            return items.map((e, i) => {
+                const cls = (e.className || '').toString();
+                const text = (e.innerText || '');
+                let pct = null;
+                // 1) 优先文本中的百分比
+                const m = text.match(/(\d{1,3})\s*%/);
+                if (m) {
+                    pct = parseFloat(m[1]);
+                } else {
+                    // 2) 退化：data-progress 可能是 0-1 小数
+                    const dp = parseFloat(e.getAttribute('data-progress'));
+                    if (!isNaN(dp)) pct = dp <= 1 ? dp * 100 : dp;
+                }
+                if (pct === null) pct = 0;
+                return {
+                    idx: i,
+                    pct: pct,
+                    isCurrent: /(^|\s)(on|active|current|playing)(\s|$)/i.test(cls),
+                    title: ((e.querySelector('.videorevision-catalogue-single-name') || e).innerText || '').trim().slice(0, 40)
+                };
+            });
+        }"""
+        item_sel = self.cfg.selectors.video_item_css
+        for frame in iter_frames(page):
+            try:
+                result = frame.evaluate(js, item_sel)
+                if result and len(result) >= 1:
+                    return result
+            except Exception:
+                continue
+        return []
+
+    def _click_video_item(self, page: Page, idx: int) -> bool:
+        """点击视频列表中指定索引的项。"""
+        item_sel = self.cfg.selectors.video_item_css
+        for frame in iter_frames(page):
+            try:
+                items = frame.locator(item_sel)
+                if items.count() <= idx:
+                    items = frame.locator(".videorevision-catalogue-single")
+                if items.count() <= idx:
+                    continue
+                target = items.nth(idx)
+                if not target.is_visible():
+                    continue
+                if self.humanizer:
+                    self.humanizer.human_click(page, target)
+                else:
+                    target.click(timeout=5000)
+                return True
+            except Exception:
+                continue
+        return False
+
+    def _wait_list_ready(self, page: Page, timeout: int = 15) -> bool:
+        """等待右侧视频列表渲染完成（出现 >=1 个列表项）。
+
+        修复：之前课程刚打开 2 秒就读列表，列表还没渲染 → 误判"所有视频均已完成"。
+        """
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            # 多课程弹窗可能挡住列表，先处理
+            if has_multi_course_dialog(page):
+                handle_multi_course_dialog(page)
+                time.sleep(2)
+                continue
+            vids = self._video_list(page)
+            if vids:
+                logger.info("右侧视频列表已加载（%d 个片段）", len(vids))
+                return True
+            time.sleep(1)
+        logger.warning("等待右侧视频列表超时（%d 秒）", timeout)
+        return False
+
+    def first_unfinished(self, page: Page, skip: set[str] | None = None) -> bool:
+        """定位并播放列表中第一个未完成（进度<100%）的视频。
+
+        skip：本轮已播完的项（"idx:title"），回头补播时跳过，避免重播同一段。
+        返回是否成功点击了一个未完成的视频。
+        """
+        skip = skip or set()
+        vids = self._video_list(page)
+        if not vids:
+            # 列表为空时不武断判"全部完成"，交给上层继续轮询
+            logger.warning("未读取到视频列表项，暂不判断完成状态")
+            return False
+        unfinished = [
+            v for v in vids
+            if v["pct"] < 100 and f"{v['idx']}:{v['title']}" not in skip
+        ]
+        if not unfinished:
+            logger.info("右侧列表所有视频均已 100%%（共 %d 个片段）", len(vids))
+            return False
+        target = unfinished[0]
+        logger.info("定位第一个未完成视频: %s (进度 %.0f%%)", target["title"], target["pct"])
+        if target["isCurrent"]:
+            return True  # 当前就是它，无需点击
+        if self._click_video_item(page, target["idx"]):
+            time.sleep(2)
+            return True
+        return False
+
+    def _switch_next(self, page: Page) -> bool:
+        """切换到下一个【未完成】视频片段。
+
+        从当前项之后找第一个进度 <100% 的项；若当前项之后没有，
+        再从列表开头找（防止当前项非最后但前面有未完成的）。
+        """
+        vids = self._video_list(page)
+        if not vids:
+            # 兜底：无列表信息时尝试"下一集"按钮
+            for kw in ("下一集", "下一个视频", "播放下一个", "下一节"):
+                if click_text(page, kw):
+                    logger.info("点击了【%s】切换下一个视频", kw)
+                    time.sleep(2)
+                    return True
+            return False
+
+        # 当前项索引
+        idx = -1
+        for v in vids:
+            if v["isCurrent"]:
+                idx = v["idx"]
+                break
+
+        # 从当前项后找第一个未完成
+        for v in vids:
+            if v["idx"] > idx and v["pct"] < 100:
+                logger.info("切换下一个未完成视频: %s (进度 %.0f%%)", v["title"], v["pct"])
+                if self._click_video_item(page, v["idx"]):
+                    time.sleep(2)
+                    return True
+
+        logger.info("当前视频之后没有未完成的片段")
+        return False

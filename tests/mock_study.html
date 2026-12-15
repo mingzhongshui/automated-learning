@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>模拟课程页</title></head>
+<body>
+<h1>模拟课程播放页</h1>
+<video id="v" width="320" height="180" autoplay muted></video>
+<div id="list">
+  <div class="video-item active">第1节 视频介绍 <span>00:00:10</span></div>
+  <div class="video-item">第2节 深度学习 <span>00:00:10</span></div>
+</div>
+
+<div id="dialog" style="display:none;border:1px solid #ccc;padding:20px;margin-top:20px;">
+  <div>随堂打卡：请在 00:04:44 内完成打卡</div>
+  <button id="confirm">确定打卡</button>
+</div>
+<div id="success" style="display:none;margin-top:10px;">
+  <span>打卡成功</span>
+  <button id="continue">继续学习</button>
+</div>
+
+<script>
+const v = document.getElementById('v');
+// 用一个短循环模拟视频（每3秒算播完一段）
+v.src = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQAAAs1tZGF0AAACrgYF//+q3EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE2NCByMzEwOSBBYzY4OUMgMjIwMDAwIC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZW50IDoyMWkgYXRvbSBhdHRlbXB0cyB3aXRoIHZmciBkaXN0b3J0aW9uIC0gc2NlbmVkIHRocmVhZHMgLTEgbG9va2FoZWFkIHRocmVhZHMtMSAtIGRlYmxvY2sgcm1vID0gMTYgLSB3ZWlnaHRwcmVkaWN0ID0gMjQgLSBrZXlpbnQgPSB0cmVsbGxpcyAtIGlwX3JhdGlvID0gMTQwIC0gY29tcGxleGl0eSA9IDUwIC0gcmNfbG9vayA9IDQwIC0gbWl4ZWRfcmVmID0gMjAgLSBtZV9yYW5nZSA9IDI4IC0gc3VibWU9MyAtIGNhYmFjID0gMXg2NCAtIHJlZC1kbG9jay1vZmZzZXQgPSAwIC0gY29sb3JpbmcgPSBkdCB0dCBzYWQgY2hyb21hIC0gdHJlYWxpcyA9IDAgLSBmbGF0dGVuID0gMCAtIEFxVSA9IDAgLSBzeW5jLWludHJhID0gMBgACCoAAKv/AABkZGF0QQAABmRhdGEAAABkZGF0YQ==';
+
+document.getElementById('confirm').onclick = function(){
+  document.getElementById('dialog').style.display='none';
+  document.getElementById('success').style.display='block';
+};
+document.getElementById('continue').onclick = function(){
+  document.getElementById('success').style.display='none';
+  v.play().catch(()=>{});
+};
+// 3秒后弹出打卡
+setTimeout(()=>{ document.getElementById('dialog').style.display='block'; v.pause(); }, 3000);
+</script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>真实结构模拟</title></head>
+<body>
+<video id="video" width="300" autoplay muted></video>
+<div class="videorevision-catalogue-single active">应用DeepSeek进行教学论文写作 00:07:14</div>
+<div class="videorevision-catalogue-single">应用DeepSeek开展家庭教育指导 00:07:26</div>
+
+<div class="layui-layer layui-anim layui-layer-page" id="layui-layer1">
+  <div class="layui-layer-title">随堂打卡</div>
+  <div class="layui-layer-content">
+    <div id="modal" class="layui-layer-wrap">
+      <div>
+        <div class="tip right_tip_manual" id="clockState_txt">请进行课程打卡，需在 00:04:59 完成打卡</div>
+        <button class="submit" id="comfirmClock">确定打卡</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+document.getElementById('comfirmClock').onclick = function(){
+  if (this.innerText.indexOf('确定') >= 0) {
+    document.getElementById('clockState_txt').innerText = '打卡成功';
+    this.innerText = '继续学习';
+  } else {
+    document.getElementById('layui-layer1').style.display = 'none';
+  }
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>课程已全部完成</title>
+<style>video{width:200px;height:100px;background:#eee}</style>
+</head>
+<body>
+<video id="v1"></video>
+<video id="v2" style="display:none"></video>
+<div id="list">
+  <div class="videorevision-catalogue-single on">
+    <span class="videorevision-catalogue-single-name">第1节 已完成</span> <span class="pct">100%</span>
+  </div>
+  <div class="videorevision-catalogue-single">
+    <span class="videorevision-catalogue-single-name">第2节 已完成</span> <span class="pct">100%</span>
+  </div>
+</div>
+<script>
+const v1 = document.getElementById('v1');
+let t = 0;
+Object.defineProperty(v1, 'duration', { get: () => 6, configurable: true });
+Object.defineProperty(v1, 'currentTime', { get: () => t, configurable: true });
+Object.defineProperty(v1, 'paused', { get: () => false, configurable: true });
+Object.defineProperty(v1, 'ended', { get: () => false, configurable: true });
+Object.defineProperty(v1, 'currentSrc', { get: () => '/v1.mp4', configurable: true });
+Object.defineProperty(v1, 'src', { get: () => '/v1.mp4', configurable: true });
+setInterval(() => { t = Math.min(6, t + 0.5); }, 100);
+</script>
+</body>
+</html>

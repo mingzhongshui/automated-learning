@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>多课程保护弹窗</title></head>
+<body>
+<div id="dialog" style="border:1px solid #ccc;padding:30px;width:400px;margin:40px auto;">
+  <div style="display:flex;align-items:center;gap:20px;">
+    <div style="font-size:40px;">👩‍🏫</div>
+    <div>您打开了多门课程，该课程已暂停学习<br>同一时间只可以学习一门课程</div>
+  </div>
+  <div style="margin-top:20px;text-align:center;">
+    <button id="closeBtn" class="btn-close">关闭页面</button>
+    <button id="refreshBtn" class="btn-refresh">刷新页面，继续学习</button>
+  </div>
+</div>
+<div id="result"></div>
+<script>
+document.getElementById('closeBtn').onclick = () => {
+  document.getElementById('dialog').style.display='none';
+  document.getElementById('result').innerText='CLOSED';
+};
+document.getElementById('refreshBtn').onclick = () => {
+  document.getElementById('dialog').style.display='none';
+  document.getElementById('result').innerText='REFRESHED';
+};
+</script>
+</body>
+</html>

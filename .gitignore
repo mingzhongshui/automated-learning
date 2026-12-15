@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 登录态与运行数据（含凭证、截图、日志，禁止入库）
+state/
+logs/
+*.log
+
+# IDE / 工具目录
+.idea/
+.vscode/
+.workbuddy/
+
+# 打包产物
+dist/
+build/
+*.spec

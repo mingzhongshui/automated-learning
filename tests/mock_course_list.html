@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>课程列表模拟</title></head>
+<body>
+<table>
+  <tbody id="body"></tbody>
+</table>
+<script>
+const rows = [
+  '<tr class="el-table__row"><td><span class="course-name">应用DeepSeek等人工智能模型赋能教育</span></td><td>01:01:54</td><td>100%</td><td><a class="btn study-btn">学习</a></td></tr>',
+  '<tr class="el-table__row"><td><span class="course-name">生成式人工智能技术助力论文设计</span></td><td>00:43:30</td><td>96%</td><td><a class="btn study-btn">学习</a></td></tr>',
+  '<tr class="el-table__row"><td><span class="course-name">人工智能赋能教学活动组织_小学教研员</span></td><td>00:00:00</td><td>1</td><td><a class="btn study-btn">学习</a></td></tr>'
+];
+const delay = parseInt((new URLSearchParams(location.search)).get('delay') || '0', 10);
+function render(){ document.getElementById('body').innerHTML = rows.join(''); }
+if (delay > 0) { setTimeout(render, delay); } else { render(); }
+</script>
+</body>
+</html>
