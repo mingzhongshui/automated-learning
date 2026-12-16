@@ -30,6 +30,19 @@ class VideoLearner:
         self.humanizer = humanizer
 
     def learn_all_in_course(self, page: Page, course_name: str = "") -> bool:
+        """外层包装：课程真正学完（返回 True）时，把本次记录里的该课程标记为 done。
+
+        GUI 的「本次运行的学习记录」靠 session_courses[].done 显示"完成/学习中"标签，
+        之前内部所有 return True 都没写 done，导致学完仍显示"学习中"。
+        """
+        ok = self._learn_all_in_course_impl(page, course_name)
+        if ok and course_name:
+            record_course_time(course_name, "", 0, done=True)  # 0 秒：只标记完成，不重复累计时长
+            logger.info("课程已标记完成: %s", course_name)
+            ui_log(f"课程已完成：{course_name}")
+        return ok
+
+    def _learn_all_in_course_impl(self, page: Page, course_name: str = "") -> bool:
         """学习当前课程页里的所有视频片段，直到没有下一个。
 
         返回 True 表示正常学完（或检测到全部完成）。
