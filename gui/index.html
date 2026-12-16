@@ -476,8 +476,10 @@
       const log = await safeApi('get_logs', {text:'', offset:logOffset}, logOffset);
       if (log.text) {
         logOffset = log.offset;
-        // 最新一行在最上：把新到的多行倒序插到顶部
-        const lines = log.text.split(/\r?\n/).filter(x => x.trim()).reverse();
+        // 后端文本是正序(旧→新)；逐条插到顶部，最后插入的最新行自然排在最上面。
+        // 这里不能再 reverse——否则两次反转抵消，首次加载会变成"旧在上"，
+        // 得等新日志逐条插到顶部才慢慢变回倒序（表现为"卡在旧时间，过会儿才刷新"）。
+        const lines = log.text.split(/\r?\n/).filter(x => x.trim());
         for (const line of lines) {
           const div = document.createElement('div');
           div.textContent = line;
