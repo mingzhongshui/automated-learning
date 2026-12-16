@@ -61,6 +61,8 @@ class VideoLearner:
         last_cur = -1.0
         last_time_report = time.time()  # 本次课程时长累计的上次写入时间
         stuck_since = time.time()
+        progress_stuck_since = time.time()  # 进度停滞计时（不管 paused 状态）
+        recover_attempts = 0  # 连续停滞恢复次数，多次无效则强制切下一段
         total_segments = 0
         current_video_key = None  # 当前视频标识，用于检测手动/自动切换
         done_items: set[str] = set()  # 本轮已播完的片段，避免回头补播时重播
@@ -104,6 +106,7 @@ class VideoLearner:
                 last_cur = -1.0
                 current_video_key = None
                 stuck_since = time.time()
+                progress_stuck_since = time.time()  # 切片段重置进度停滞计时
                 time.sleep(1)
                 continue
             #    以及整个页面被踢到登录页（没有弹窗直接跳转的情况）
@@ -121,6 +124,7 @@ class VideoLearner:
                 last_progress = -1.0
                 last_cur = -1.0
                 stuck_since = time.time()
+                progress_stuck_since = time.time()  # 切片段重置进度停滞计时
                 time.sleep(2)
                 continue
 
@@ -148,10 +152,12 @@ class VideoLearner:
                 if self._switch_next(page):
                     current_video_key = None
                     stuck_since = time.time()
+                    progress_stuck_since = time.time()  # 切片段重置进度停滞计时
                     continue
                 if self.first_unfinished(page, skip=done_items):
                     current_video_key = None
                     stuck_since = time.time()
+                    progress_stuck_since = time.time()  # 切片段重置进度停滞计时
                     continue
                 logger.info("没有下一个视频，课程结束")
                 break
@@ -167,6 +173,7 @@ class VideoLearner:
                 last_progress = -1.0
                 last_cur = -1.0
                 stuck_since = time.time()
+                progress_stuck_since = time.time()  # 切片段重置进度停滞计时
                 time.sleep(1)
                 continue  # 重新读取，避免用旧数据判定
 
@@ -212,6 +219,7 @@ class VideoLearner:
                     logger.info("页面已自动切换到下一段")
                     current_video_key = None
                     stuck_since = time.time()
+                    progress_stuck_since = time.time()  # 切片段重置进度停滞计时
                     continue
 
                 # 兜底：页面没自动跳，主动点一次
@@ -222,6 +230,7 @@ class VideoLearner:
                         logger.info("回头补播前面未完成的片段")
                         current_video_key = None
                         stuck_since = time.time()
+                        progress_stuck_since = time.time()  # 切片段重置进度停滞计时
                         continue
                     # 结束前复核：给平台进度上报留时间，避免刚播完就判结束
                     if not self._all_done(page):
@@ -234,26 +243,55 @@ class VideoLearner:
                         logger.info("复核后发现未完成片段，继续学习")
                         current_video_key = None
                         stuck_since = time.time()
+                        progress_stuck_since = time.time()  # 切片段重置进度停滞计时
                         continue
                     logger.info("没有下一个视频，课程结束")
                     return True
                 current_video_key = None
                 stuck_since = time.time()
+                progress_stuck_since = time.time()  # 切片段重置进度停滞计时
                 continue
 
             # 4) 卡住检测：比较 currentTime（秒）而非百分比
-            if v.get("paused"):
-                if time.time() - stuck_since > 45:
-                    logger.warning("视频暂停超过45秒，检查是否为打卡弹窗或尝试播放")
-                    if self.checkin.has_dialog(page):
-                        self.checkin.handle(page)
-                    else:
-                        self._try_play(page)
-                    stuck_since = time.time()
-            else:
-                if cur > last_cur + 0.5:  # 进度有实际推进
-                    stuck_since = time.time()
+            #    注意：不能只看 paused。视频"假播放"（缓冲卡死/网络断/页面无响应）时
+            #    paused=False 但 currentTime 不涨，旧逻辑既不重置也不处理，要等 180 分钟超时。
+            #    用独立的 progress_stuck_since：只要 currentTime 不推进就计时，超阈值主动恢复。
+            if cur > last_cur + 0.5:  # 进度有实际推进（无论 paused 状态）
+                progress_stuck_since = time.time()
+                stuck_since = time.time()
+                recover_attempts = 0  # 恢复正常，清零连续恢复计数
             last_cur = cur
+
+            stall_sec = time.time() - progress_stuck_since
+            if stall_sec > 75:  # 75秒进度没动 → 判定卡住
+                recover_attempts += 1
+                logger.warning("视频进度停滞 %.0f 秒（paused=%s），第 %d 次恢复", stall_sec, v.get("paused"), recover_attempts)
+                ui_log(f"检测到视频进度停滞，正在尝试恢复（第{recover_attempts}次）…")
+                if self.checkin.has_dialog(page):
+                    self.checkin.handle(page)
+                else:
+                    self._try_play(page)
+                    # 仍未恢复则刷新当前课程页（兜底，解除假播放/缓冲卡死）
+                    time.sleep(5)
+                    try:
+                        v2 = active_video(page)
+                        if v2 and v2.get("currentTime", 0) <= cur + 0.5:
+                            logger.warning("重播无效，刷新课程页重试")
+                            page.reload(wait_until="domcontentloaded")
+                            time.sleep(3)
+                    except Exception as e:
+                        logger.warning("刷新恢复失败: %s", e)
+                # 连续 3 次仍不动：强制切下一个片段，避免无限卡在这一段
+                if recover_attempts >= 3:
+                    logger.warning("连续 %d 次恢复无效，强制跳到下一段", recover_attempts)
+                    ui_log("视频反复卡住，已自动跳过该片段")
+                    if not self._switch_next(page):
+                        return False
+                    recover_attempts = 0
+                progress_stuck_since = time.time()
+                stuck_since = time.time()
+                current_video_key = None
+                continue
 
             # 5) 单片段超时保护
             if time.time() - stuck_since > self.cfg.video_timeout_min * 60:
@@ -261,6 +299,7 @@ class VideoLearner:
                 if not self._switch_next(page):
                     return False
                 stuck_since = time.time()
+                progress_stuck_since = time.time()  # 切片段重置进度停滞计时
                 current_video_key = None
 
             time.sleep(self.cfg.poll_interval)
