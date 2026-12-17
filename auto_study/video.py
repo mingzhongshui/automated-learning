@@ -19,6 +19,12 @@ from .dialogs import (
 from .humanize import Humanizer
 from .locator import active_video, click_text, iter_frames
 from .logger import logger
+from .signature import (
+    CourseSignatureExpired,
+    CourseSignCheck,
+    check_course_signatures,
+    project_params_from_url,
+)
 from .status import record_course_time, update_status
 from .uilog import ui_log
 
@@ -28,6 +34,41 @@ class VideoLearner:
         self.cfg = cfg
         self.checkin = checkin
         self.humanizer = humanizer
+        # 本次运行内：当前课程的过期视频片段名（签名预检结果，内存态不持久化）
+        self.expired_video_names: set[str] = set()
+        self._sign_cache: dict[str, CourseSignCheck] = {}  # 课程ID → 预检结果，避免重复请求
+
+    def _precheck_signature(self, page: Page, course_name: str) -> CourseSignCheck:
+        """进入课程页后预检该课视频签名（只读接口，毫秒级）。
+
+        - 全过期：抛 CourseSignatureExpired，让课程层跳过（本次跳过，下次重测）
+        - 部分过期：记录过期片段名，供片段选择时跳过
+        """
+        check = CourseSignCheck()
+        try:
+            import re
+            m = re.search(r"/videorevision/v_(\d+)", page.url or "")
+            cid = m.group(1) if m else ""
+            if not cid:
+                return check
+            if cid in self._sign_cache:
+                check = self._sign_cache[cid]  # 复用本次运行的预检结果
+            else:
+                project, org = project_params_from_url(self.cfg.entry_url)
+                check = check_course_signatures(page.context, cid, project, org)
+                self._sign_cache[cid] = check
+        except Exception as e:
+            logger.warning("签名预检跳过（不影响学习）: %s", str(e).splitlines()[0][:100])
+            return CourseSignCheck()
+        self.expired_video_names = check.expired_names
+        if check.all_expired:
+            logger.warning("课程[%s] 全部 %d 个视频签名已过期，本次跳过（下次重新检测）", course_name, check.total)
+            # 人话日志由 course.py 统一输出一次，避免重复
+            raise CourseSignatureExpired(course_name, check.total)
+        if check.expired:
+            logger.info("课程[%s] 有 %d/%d 个视频签名过期，将跳过这些片段", course_name, check.expired, check.total)
+            ui_log(f"课程【{course_name}】有 {check.expired}/{check.total} 个视频源失效，将跳过这些片段")
+        return check
 
     def learn_all_in_course(self, page: Page, course_name: str = "") -> bool:
         """外层包装：课程真正学完（返回 True）时，把本次记录里的该课程标记为 done。
@@ -35,12 +76,24 @@ class VideoLearner:
         GUI 的「本次运行的学习记录」靠 session_courses[].done 显示"完成/学习中"标签，
         之前内部所有 return True 都没写 done，导致学完仍显示"学习中"。
         """
+        # 签名预检：全过期则抛异常让课程层跳过，不算完成
+        self._precheck_signature(page, course_name)
         ok = self._learn_all_in_course_impl(page, course_name)
         if ok and course_name:
             record_course_time(course_name, "", 0, done=True)  # 0 秒：只标记完成，不重复累计时长
             logger.info("课程已标记完成: %s", course_name)
             ui_log(f"课程已完成：{course_name}")
         return ok
+
+    def _is_expired_video(self, title: str) -> bool:
+        """片段是否在预检中判定为签名过期（DOM 标题与接口名做宽松匹配）。"""
+        if not self.expired_video_names or not title:
+            return False
+        t = title.strip()
+        for name in self.expired_video_names:
+            if name and (name in t or t in name):
+                return True
+        return False
 
     def _learn_all_in_course_impl(self, page: Page, course_name: str = "") -> bool:
         """学习当前课程页里的所有视频片段，直到没有下一个。
@@ -431,11 +484,14 @@ class VideoLearner:
         return ""
 
     def _all_done(self, page: Page) -> bool:
-        """右侧列表是否全部 100%。读不到列表时不武断判定。"""
+        """右侧列表是否全部 100%。读不到列表时不武断判定。
+
+        签名过期的片段视为"无需学习"（本次不可学），不计入未完成。
+        """
         vids = self._video_list(page)
         if not vids:
             return False
-        return all(v["pct"] >= 100 for v in vids)
+        return all(v["pct"] >= 100 or self._is_expired_video(v["title"]) for v in vids)
 
     def _wait_auto_advance(self, page: Page, old_key: str | None, timeout: int = 40) -> bool:
         """播完后等待页面自己切到下一段。
@@ -614,10 +670,16 @@ class VideoLearner:
             return False
         unfinished = [
             v for v in vids
-            if v["pct"] < 100 and f"{v['idx']}:{v['title']}" not in skip
+            if v["pct"] < 100
+            and f"{v['idx']}:{v['title']}" not in skip
+            and not self._is_expired_video(v["title"])  # 跳过签名过期片段
         ]
         if not unfinished:
-            logger.info("右侧列表所有视频均已 100%%（共 %d 个片段）", len(vids))
+            expired_cnt = sum(1 for v in vids if self._is_expired_video(v["title"]))
+            if expired_cnt and expired_cnt == len(vids):
+                logger.info("右侧列表所有 %d 个片段签名均过期，无可选视频", len(vids))
+            else:
+                logger.info("右侧列表所有视频均已 100%%（共 %d 个片段）", len(vids))
             return False
         target = unfinished[0]
         logger.info("定位第一个未完成视频: %s (进度 %.0f%%)", target["title"], target["pct"])
@@ -651,13 +713,21 @@ class VideoLearner:
                 idx = v["idx"]
                 break
 
-        # 从当前项后找第一个未完成
+        # 从当前项后找第一个未完成（排除签名过期片段）
         for v in vids:
-            if v["idx"] > idx and v["pct"] < 100:
+            if v["idx"] > idx and v["pct"] < 100 and not self._is_expired_video(v["title"]):
                 logger.info("切换下一个未完成视频: %s (进度 %.0f%%)", v["title"], v["pct"])
                 if self._click_video_item(page, v["idx"]):
                     time.sleep(2)
                     return True
 
-        logger.info("当前视频之后没有未完成的片段")
+        # 回头从列表开头找（排除过期），防止当前项在最后但前面还有可学的
+        for v in vids:
+            if v["pct"] < 100 and not self._is_expired_video(v["title"]):
+                logger.info("回头切换未完成视频: %s (进度 %.0f%%)", v["title"], v["pct"])
+                if self._click_video_item(page, v["idx"]):
+                    time.sleep(2)
+                    return True
+
+        logger.info("当前视频之后没有可学（未完成且签名有效）的片段")
         return False

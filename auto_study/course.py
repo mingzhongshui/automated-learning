@@ -20,6 +20,7 @@ from .humanize import Humanizer
 from .locator import active_video, iter_frames
 from .logger import logger
 from .navigate import LoginTimeoutError, Navigator
+from .signature import CourseSignatureExpired
 from .status import update_status
 from .uilog import ui_log
 from .video import VideoLearner
@@ -33,6 +34,8 @@ class CourseRunner:
         self.learner = learner
         self.humanizer = humanizer
         self.navigator = navigator
+        # 本次运行因签名过期跳过的课程（内存态，供日志汇总）
+        self._skipped_signature_courses: list[str] = []
 
     def run(self, page: Page) -> None:
         # 入口引导：必须从 SSO 走令牌跳转链路，直接访问课程列表页会被踢到登录页
@@ -172,6 +175,17 @@ class CourseRunner:
                 learn_page = self._find_learning_page(page)
                 try:
                     self.learner.learn_all_in_course(learn_page, course_name=name)
+                except CourseSignatureExpired as e:
+                    # 本课程所有视频签名过期（平台临时状态），本次跳过、下次重测。
+                    # 已加入 visited，不会在本轮反复进入造成死循环。
+                    skipped_name = e.course_name or name
+                    # 汇总：本次已跳过的课程全程可查（开发者日志）
+                    self._skipped_signature_courses.append(skipped_name)
+                    logger.info("签名过期跳过课程: %s（%d个视频源失效，下次启动重新检测）",
+                                skipped_name, e.total)
+                    ui_log(f"跳过课程【{skipped_name}】：{e.total} 个视频源已失效，本次不学，下次自动重试")
+                    self._back_to_list(page, learn_page)
+                    continue
                 except SessionExpiredError as e:
                     # 视频页弹窗后刷新空白/异常 → 回课程页刷新重试（最多 3 次，间隔 5 秒）
                     # 真掉登录（跳 /login）→ 走自动重新登录
@@ -205,6 +219,11 @@ class CourseRunner:
                     self._switch_tab(page, tab_title)
 
         logger.info("全部分类课程已处理完毕")
+        # 本次运行跳过的签名过期课程汇总（用户可在日志中一次看清）
+        if self._skipped_signature_courses:
+            summary = "、".join(self._skipped_signature_courses)
+            logger.info("本次因视频源签名过期跳过 %d 门课程：%s", len(self._skipped_signature_courses), summary)
+            ui_log(f"本次有 {len(self._skipped_signature_courses)} 门课程因视频源失效跳过（下次自动重试）：{summary}")
 
     # ---------- 登录态失效恢复 ----------
 
