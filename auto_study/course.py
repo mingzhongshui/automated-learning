@@ -36,6 +36,7 @@ class CourseRunner:
         self.navigator = navigator
         # 本次运行因签名过期跳过的课程（内存态，供日志汇总）
         self._skipped_signature_courses: list[str] = []
+        self._list_page_no: int = 1  # 当前分类的课程列表页码（从1开始）
 
     def run(self, page: Page) -> None:
         # 入口引导：必须从 SSO 走令牌跳转链路，直接访问课程列表页会被踢到登录页
@@ -94,6 +95,7 @@ class CourseRunner:
                 logger.warning("切换分类「%s」失败，跳过", tab_title)
                 continue
             logger.info("=== 分类[%s] ===", tab_title or "默认")
+            self._list_page_no = 1  # 每个分类从第1页开始
             update_status(category=tab_title or "默认", message=f"正在学习分类：{tab_title or '默认'}", pct=0)
             for c in cats:
                 if c["name"] == tab_title:
@@ -147,8 +149,18 @@ class CourseRunner:
                     break
 
                 if next_course is None:
-                    logger.info("分类「%s」课程已全部处理完毕", tab_title or "默认")
-                    ui_log(f"分类「{tab_title or '默认'}」已完成")
+                    # 当前页处理完：若有下一页则翻页继续，否则该分类才算完成
+                    cur_pg, total_pg = self._page_info(page)
+                    if cur_pg < total_pg:
+                        logger.info("分类「%s」第 %d/%d 页处理完，翻到下一页", tab_title or "默认", cur_pg, total_pg)
+                        ui_log(f"【{tab_title or '默认'}】第 {cur_pg} 页学完，继续第 {cur_pg+1} 页")
+                        if self._goto_list_page(page, cur_pg + 1):
+                            self._list_page_no = cur_pg + 1
+                            continue
+                        # 翻页失败则按完成处理，避免死循环
+                        logger.warning("翻页失败，分类「%s」按已处理完毕退出", tab_title or "默认")
+                    logger.info("分类「%s」全部 %d 页课程已处理完毕", tab_title or "默认", self._list_page_no)
+                    ui_log(f"分类【{tab_title or '默认'}】已完成")
                     for c in cats:
                         if c["name"] == tab_title:
                             c["status"] = "done"
@@ -185,6 +197,10 @@ class CourseRunner:
                                 skipped_name, e.total)
                     ui_log(f"跳过课程【{skipped_name}】：{e.total} 个视频源已失效，本次不学，下次自动重试")
                     self._back_to_list(page, learn_page)
+                    # 关键：_back_to_list 会 goto entry_url 重置到默认分类第1页，
+                    # 必须恢复"分类 + 页码"，否则读到默认分类首页，
+                    # 误判"当前分类已全部处理完毕"，漏掉其余课程和后续分页。
+                    self._restore_list_view(page, tab_title, self._list_page_no)
                     continue
                 except SessionExpiredError as e:
                     # 视频页弹窗后刷新空白/异常 → 回课程页刷新重试（最多 3 次，间隔 5 秒）
@@ -199,8 +215,7 @@ class CourseRunner:
                         return
                     page = new_page
                     visited.discard(vkey)  # 允许重试这门未学完的课
-                    if tab_title:
-                        self._switch_tab(page, tab_title)
+                    self._restore_list_view(page, tab_title, self._list_page_no)
                     continue
 
                 self._back_to_list(page, learn_page)
@@ -214,9 +229,8 @@ class CourseRunner:
                         return
                     page = new_page
 
-                # 返回列表会 goto entry_url（重置到默认分类）→ 切回当前分类继续
-                if tab_title:
-                    self._switch_tab(page, tab_title)
+                # 返回列表会 goto entry_url（重置到默认分类第1页）→ 恢复分类+页码继续
+                self._restore_list_view(page, tab_title, self._list_page_no)
 
         logger.info("全部分类课程已处理完毕")
         # 本次运行跳过的签名过期课程汇总（用户可在日志中一次看清）
@@ -382,6 +396,56 @@ class CourseRunner:
         time.sleep(1.5)
         logger.info("已切换到分类: %s", title)
         return True
+
+    # ---------- 课程列表分页 ----------
+    def _page_info(self, page: Page) -> tuple[int, int]:
+        """读取分页：返回 (当前页, 总页数)。无分页返回 (1, 1)。"""
+        try:
+            info = page.evaluate("""() => {
+                const pager = document.querySelector('.pagination-container .el-pager')
+                    || document.querySelector('.el-pager');
+                if (!pager) return {cur:1, total:1};
+                const nums = Array.from(pager.querySelectorAll('li.number'))
+                    .map(li => parseInt((li.innerText||'').trim(), 10))
+                    .filter(n => !isNaN(n));
+                const active = pager.querySelector('li.number.active');
+                const cur = active ? parseInt((active.innerText||'').trim(),10) : 1;
+                const total = nums.length ? Math.max.apply(null, nums) : 1;
+                return {cur: cur||1, total: total||1};
+            }""")
+            return int(info.get("cur") or 1), int(info.get("total") or 1)
+        except Exception:
+            return 1, 1
+
+    def _goto_list_page(self, page: Page, n: int) -> bool:
+        """点击分页到第 n 页，等待列表刷新。"""
+        try:
+            ok = page.evaluate("""(n) => {
+                const pager = document.querySelector('.pagination-container .el-pager')
+                    || document.querySelector('.el-pager');
+                if (!pager) return false;
+                const li = Array.from(pager.querySelectorAll('li.number'))
+                    .find(e => (e.innerText||'').trim() === String(n));
+                if (!li || li.classList.contains('active')) return false;
+                li.click();
+                return true;
+            }""", n)
+            if not ok:
+                return False
+        except Exception as e:
+            logger.warning("点击分页第%d页失败: %s", n, e)
+            return False
+        time.sleep(2)
+        self._wait_course_list_ready(page, timeout=15)
+        logger.info("课程列表翻到第 %d 页", n)
+        return True
+
+    def _restore_list_view(self, page: Page, tab_title: str, page_no: int) -> None:
+        """返回列表后恢复现场：切回分类 + 翻回原页码（goto会重置为默认分类第1页）。"""
+        if tab_title:
+            self._switch_tab(page, tab_title)
+        if page_no > 1:
+            self._goto_list_page(page, page_no)
 
     def _close_old_lesson_pages(self, page: Page) -> int:
         """关闭所有旧的课程视频页（videorevision），确保同一时间只有一门课。
