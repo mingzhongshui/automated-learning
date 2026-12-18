@@ -22,6 +22,7 @@ from .logger import logger
 from .signature import (
     CourseSignatureExpired,
     CourseSignCheck,
+    CourseUnplayable,
     check_course_signatures,
     project_params_from_url,
 )
@@ -116,6 +117,7 @@ class VideoLearner:
         stuck_since = time.time()
         progress_stuck_since = time.time()  # 进度停滞计时（不管 paused 状态）
         recover_attempts = 0  # 连续停滞恢复次数，多次无效则强制切下一段
+        no_video_attempts = 0  # 连续"找不到视频元素"次数，防黑屏死循环
         total_segments = 0
         current_video_key = None  # 当前视频标识，用于检测手动/自动切换
         done_items: set[str] = set()  # 本轮已播完的片段，避免回头补播时重播
@@ -198,7 +200,14 @@ class VideoLearner:
                 # 视频元素短暂消失：多数是正在切集，先等页面自己加载出来
                 if self._wait_for_video(page, seconds=25):
                     continue
-                logger.warning("25 秒内未检测到视频元素，开始兜底处理")
+                no_video_attempts += 1
+                logger.warning("25 秒内未检测到视频元素，开始兜底处理（第 %d 次）", no_video_attempts)
+                # 连续多次找不到视频（典型：黑屏"请刷新试试"/源失效）→ 跳过该课程，
+                # 否则 _switch_next 回头点同一个视频会无限循环（实测每30秒一轮，永不停止）。
+                if no_video_attempts >= 3:
+                    logger.warning("课程[%s] 连续 %d 次找不到可播放视频，判定不可学，本次跳过", course_name, no_video_attempts)
+                    ui_log(f"跳过课程【{course_name}】：视频无法加载（请刷新），本次不学，下次自动重试")
+                    raise CourseUnplayable(course_name, "连续3次未检测到视频元素")
                 if self._all_done(page):
                     logger.info("右侧列表全部 100%%，课程 %s 全部学完", course_name)
                     return True
@@ -214,6 +223,8 @@ class VideoLearner:
                     continue
                 logger.info("没有下一个视频，课程结束")
                 break
+
+            no_video_attempts = 0  # 视频已出现，清零连续失败计数
 
             # 2b) 视频切换检测（关键修复：进度累加 bug）
             vkey = v.get("video_key", "")

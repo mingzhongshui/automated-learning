@@ -71,6 +71,15 @@ class CourseSignatureExpired(RuntimeError):
         self.total = total  # 过期视频数，供日志显示
 
 
+class CourseUnplayable(RuntimeError):
+    """课程页持续找不到可播放视频（源失效/平台异常/黑屏），本次跳过避免死循环。"""
+
+    def __init__(self, course_name: str = "", reason: str = ""):
+        super().__init__(course_name)
+        self.course_name = course_name
+        self.reason = reason
+
+
 @dataclass
 class CourseSignCheck:
     """单门课的签名检查结果。"""

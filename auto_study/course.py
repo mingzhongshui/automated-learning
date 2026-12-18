@@ -20,7 +20,7 @@ from .humanize import Humanizer
 from .locator import active_video, iter_frames
 from .logger import logger
 from .navigate import LoginTimeoutError, Navigator
-from .signature import CourseSignatureExpired
+from .signature import CourseSignatureExpired, CourseUnplayable
 from .status import update_status
 from .uilog import ui_log
 from .video import VideoLearner
@@ -200,6 +200,14 @@ class CourseRunner:
                     # 关键：_back_to_list 会 goto entry_url 重置到默认分类第1页，
                     # 必须恢复"分类 + 页码"，否则读到默认分类首页，
                     # 误判"当前分类已全部处理完毕"，漏掉其余课程和后续分页。
+                    self._restore_list_view(page, tab_title, self._list_page_no)
+                    continue
+                except CourseUnplayable as e:
+                    # 课程页持续找不到视频（黑屏"请刷新试试"），本次跳过避免无限循环
+                    skipped_name = e.course_name or name
+                    self._skipped_signature_courses.append(skipped_name)
+                    logger.warning("课程不可播放跳过: %s（%s，下次重测）", skipped_name, e.reason)
+                    self._back_to_list(page, learn_page)
                     self._restore_list_view(page, tab_title, self._list_page_no)
                     continue
                 except SessionExpiredError as e:
