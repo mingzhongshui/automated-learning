@@ -20,6 +20,7 @@ from auto_study.logger import logger
 from auto_study.status import DEFAULT_STATUS, StatusStore
 from auto_study.uilog import ui_log
 
+APP_TITLE = "江西·互联网+教师培训课程自动学习助手"
 STATUS_FILE = PROJECT_ROOT / "state" / "status.json"
 LOG_FILE = PROJECT_ROOT / "logs" / "study.log"      # 开发者完整日志
 UI_LOG_FILE = PROJECT_ROOT / "logs" / "ui.log"      # 普通用户人话日志
@@ -372,7 +373,7 @@ def bring_existing_to_front() -> None:
     try:
         import ctypes
         u = ctypes.windll.user32
-        hwnd = u.FindWindowW(None, "daka · 继续教育学习助手")
+        hwnd = u.FindWindowW(None, APP_TITLE)
         if hwnd:
             u.ShowWindow(hwnd, 9)  # SW_RESTORE
             u.SetForegroundWindow(hwnd)
@@ -399,7 +400,7 @@ def run() -> None:
 
     api = Api()
     window = webview.create_window(
-        "daka · 继续教育学习助手",
+        APP_TITLE,
         url=str(HTML_FILE),
         js_api=api,
         width=960, height=680,

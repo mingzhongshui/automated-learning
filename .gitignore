@@ -5,10 +5,15 @@ __pycache__/
 .venv/
 venv/
 
-# 登录态与运行数据（含凭证、截图、日志，禁止入库）
+# 登录态与运行数据（含凭证、状态、日志，禁止入库）
 state/
 logs/
 *.log
+auth_state.json
+status.json
+.worker.pid
+config.user-keep.yaml
+*.bak
 
 # IDE / 工具目录
 .idea/
